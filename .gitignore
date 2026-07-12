@@ -1,0 +1,47 @@
+.DS_Store
+*.log
+*.tmp
+*.swp
+node_modules/
+.pnpm-store/
+dist/
+dist-pages/
+backend/dist/
+admin/dist/
+.env
+.env.*
+!backend/.env.example
+!admin/.env.example
+deploy/develop.env
+Screen Recording*.mp4
+*.mov
+output/
+tmp/
+admin/.npmrc
+
+# Logs
+logs
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+dev-debug.log
+# Dependency directories
+# Environment variables
+# Editor directories and files
+.idea
+.vscode
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
+# OS specific
+
+# Task files
+# tasks.json
+# tasks/
+
+# Test coverage
+backend/coverage/
+backend/prisma/dev.db
+.envrc
