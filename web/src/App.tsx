@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react"
 import { Board } from "./components/Board"
+import { Board3D } from "./components/Board3D"
 import { Hud } from "./components/Hud"
 import { Menu } from "./components/Menu"
 import { useRoom } from "./net/useRoom"
@@ -14,6 +15,22 @@ export default function App() {
 	const { t } = useI18n()
 	const { state, connect, send } = useRoom(WS_URL)
 	const [inGame, setInGame] = useState(false)
+	const [view, setView] = useState<"2d" | "3d">(() => {
+		try {
+			return localStorage.getItem("cw_view") === "3d" ? "3d" : "2d"
+		} catch {
+			return "2d"
+		}
+	})
+
+	function changeView(v: "2d" | "3d") {
+		setView(v)
+		try {
+			localStorage.setItem("cw_view", v)
+		} catch {
+			/* ignore */
+		}
+	}
 
 	const budgetLeft = useMemo(() => {
 		if (!state.slot) return state.settings.budget
@@ -57,16 +74,42 @@ export default function App() {
 					)}
 					<div className="grid gap-4 md:grid-cols-[1fr_300px]">
 						<div className="panel p-4 flex flex-col gap-3 items-center">
-							<div className="self-start text-[12.5px] font-semibold px-3 py-1.5 rounded-full bg-[#1e232e] border border-white/10">
-								{phaseLabel(state.phase, t)}
+							<div className="self-stretch flex items-center justify-between gap-2.5">
+								<div className="text-[12.5px] font-semibold px-3 py-1.5 rounded-full bg-[#1e232e] border border-white/10">
+									{phaseLabel(state.phase, t)}
+								</div>
+								<div className="inline-flex gap-0.5 rounded-[10px] border border-white/10 bg-[#1e232e] p-0.5" title="2D / 3D">
+									{(["2d", "3d"] as const).map((v) => (
+										<button
+											key={v}
+											onClick={() => changeView(v)}
+											className={
+												"rounded-lg px-3 py-1 text-[12.5px] font-semibold transition " +
+												(view === v ? "bg-[#4c9dff] text-[#08111f]" : "text-white/60 hover:text-white")
+											}
+										>
+											{v.toUpperCase()}
+										</button>
+									))}
+								</div>
 							</div>
-							<Board
-								grid={state.grid}
-								width={state.settings.width}
-								height={state.settings.height}
-								interactive={isPlacing}
-								onCell={(i) => send({ t: "place", cells: [i] })}
-							/>
+							{view === "3d" ? (
+								<Board3D
+									grid={state.grid}
+									width={state.settings.width}
+									height={state.settings.height}
+									interactive={isPlacing}
+									onCell={(i) => send({ t: "place", cells: [i] })}
+								/>
+							) : (
+								<Board
+									grid={state.grid}
+									width={state.settings.width}
+									height={state.settings.height}
+									interactive={isPlacing}
+									onCell={(i) => send({ t: "place", cells: [i] })}
+								/>
+							)}
 							{state.result && (
 								<div className="self-stretch text-center text-sm text-white/70">
 									{state.result.final

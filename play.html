@@ -76,6 +76,15 @@
     width:100%;max-width:600px;aspect-ratio:1/1;border-radius:12px;
     background:#0a0c10;border:1px solid var(--border);touch-action:none;image-rendering:pixelated;
   }
+  #board3d{
+    width:100%;max-width:600px;aspect-ratio:1/1;border-radius:12px;overflow:hidden;
+    background:#0a0c10;border:1px solid var(--border);touch-action:none;cursor:grab;display:none;
+  }
+  #board3d:active{cursor:grabbing}
+  .board-head{align-self:stretch;display:flex;align-items:center;justify-content:space-between;gap:10px}
+  .viewtoggle{display:inline-flex;gap:2px;background:var(--raised);border:1px solid var(--border);border-radius:10px;padding:3px}
+  .vbtn{border:0;background:transparent;color:var(--muted);font-family:inherit;font-weight:650;font-size:12.5px;padding:5px 12px;border-radius:8px;cursor:pointer}
+  .vbtn.on{background:var(--p1);color:#08111f}
   .phase-tag{
     align-self:flex-start;font-size:12.5px;font-weight:600;padding:6px 12px;border-radius:999px;
     background:var(--raised);border:1px solid var(--border);
@@ -184,8 +193,15 @@
   <!-- GAME -->
   <section id="game" class="game">
     <div class="panel boardwrap">
-      <div class="phase-tag" id="phaseTag"></div>
+      <div class="board-head">
+        <div class="phase-tag" id="phaseTag"></div>
+        <div class="viewtoggle" id="viewToggle" title="2D / 3D">
+          <button class="vbtn on" data-view="2d">2D</button>
+          <button class="vbtn" data-view="3d">3D</button>
+        </div>
+      </div>
       <canvas id="board" width="600" height="600"></canvas>
+      <div id="board3d"></div>
     </div>
 
     <div class="side">
@@ -394,7 +410,7 @@ const S={
   round:1, phase:'place', // place | evolve | between | over
   current:1, // whose placement turn (local mode)
   placed:{1:0,2:0},
-  tool:'cell',
+  tool:'cell', view:'2d',
   grid:null,
   cumScore:{1:0,2:0},
   renderOverlay:null, // closure that re-renders the current overlay in the active language
@@ -472,7 +488,12 @@ function cellFromEvent(e){
 function place(e){
   e.preventDefault();
   if(S.phase!=='place')return;
-  const p=S.current, {x,y}=cellFromEvent(e), i=y*S.w+x;
+  const {x,y}=cellFromEvent(e);
+  placeAt(x,y);
+}
+function placeAt(x,y){
+  if(S.phase!=='place')return;
+  const p=S.current, i=y*S.w+x;
   if(S.tool==='cell'){
     if(S.grid[i]===p){ S.grid[i]=0; S.placed[p]--; }        // toggle off (refund)
     else if(S.grid[i]===0 && S.placed[p]<S.budget){ S.grid[i]=p; S.placed[p]++; }
@@ -604,6 +625,10 @@ function syncScores(){
 
 // ---- Render ----
 function draw(){
+  if(S.view==='3d'){ if(three.ready) draw3d(); return; }
+  draw2d();
+}
+function draw2d(){
   const W=canvas.width, cs=W/S.w;
   ctx.fillStyle='#0a0c10'; ctx.fillRect(0,0,W,W);
   // subtle grid lines
@@ -630,6 +655,127 @@ function roundRect(x,y,w,h,r){
   ctx.arcTo(x,y,x+w,y,r);
   ctx.closePath();
 }
+
+// ================= 3D view (Three.js, lazy-loaded from CDN) =================
+const board3d=$('#board3d');
+const BS=20, MAXI=56*56;                       // world board size; max cell instances (56x56)
+const THREE_URL='https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js';
+let THREE=null;
+let three={ready:false,loading:false};
+const R={renderer:null,scene:null,camera:null,inst1:null,inst2:null,plane:null,
+  grid:null,gridDiv:0,dummy:null,ray:null,raf:null,target:null,
+  az:-0.6,pol:0.95,dist:BS*1.7,dragging:false,moved:0,lastX:0,lastY:0};
+
+async function ensure3D(){
+  if(three.ready) return true;
+  if(three.loading) return false;
+  three.loading=true;
+  try{ THREE=await import(THREE_URL); init3D(); three.ready=true; }
+  catch(err){ three.loading=false; setView('2d'); alert('Could not load the 3D library (an internet connection is required). Showing 2D instead.'); return false; }
+  three.loading=false; return true;
+}
+function init3D(){
+  R.renderer=new THREE.WebGLRenderer({antialias:true});
+  R.renderer.setPixelRatio(Math.min(window.devicePixelRatio||1,2));
+  const dom=R.renderer.domElement;
+  dom.style.width='100%'; dom.style.height='100%'; dom.style.display='block';
+  board3d.appendChild(dom);
+  R.scene=new THREE.Scene();
+  R.scene.background=new THREE.Color(0x0a0c10);
+  R.camera=new THREE.PerspectiveCamera(45,1,0.1,1000);
+  R.target=new THREE.Vector3(0,0,0);
+  R.scene.add(new THREE.AmbientLight(0xffffff,0.7));
+  const d1=new THREE.DirectionalLight(0xffffff,0.9); d1.position.set(BS*0.6,BS*1.3,BS*0.5); R.scene.add(d1);
+  const d2=new THREE.DirectionalLight(0x88aaff,0.35); d2.position.set(-BS*0.6,BS*0.7,-BS*0.6); R.scene.add(d2);
+  const plane=new THREE.Mesh(new THREE.PlaneGeometry(BS,BS), new THREE.MeshStandardMaterial({color:0x11151d,roughness:0.95}));
+  plane.rotation.x=-Math.PI/2; R.plane=plane; R.scene.add(plane);
+  const box=new THREE.BoxGeometry(1,1,1);
+  const m1=new THREE.MeshStandardMaterial({color:0x4c9dff,roughness:0.4,metalness:0.05,emissive:0x0a2a5a,emissiveIntensity:0.45});
+  const m2=new THREE.MeshStandardMaterial({color:0xff6b5e,roughness:0.4,metalness:0.05,emissive:0x5a140f,emissiveIntensity:0.45});
+  R.inst1=new THREE.InstancedMesh(box,m1,MAXI); R.inst2=new THREE.InstancedMesh(box,m2,MAXI);
+  R.inst1.count=0; R.inst2.count=0; R.scene.add(R.inst1); R.scene.add(R.inst2);
+  R.dummy=new THREE.Object3D(); R.ray=new THREE.Raycaster();
+  bind3DEvents();
+  window.addEventListener('resize',function(){ if(S.view==='3d') resize3D(); });
+  resize3D(); updateCamera();
+}
+function ensureGridHelper(){
+  if(R.gridDiv===S.w) return;
+  if(R.grid){ R.scene.remove(R.grid); R.grid.geometry.dispose(); R.grid.material.dispose(); }
+  R.grid=new THREE.GridHelper(BS,S.w,0x33405a,0x1c2430); R.grid.position.y=0.02; R.scene.add(R.grid);
+  R.gridDiv=S.w;
+}
+function draw3d(){
+  if(!three.ready) return;
+  ensureGridHelper();
+  const cell=BS/S.w, s=cell*0.86, hgt=cell*0.9;
+  let c1=0,c2=0;
+  for(let y=0;y<S.h;y++)for(let x=0;x<S.w;x++){
+    const v=S.grid[y*S.w+x]; if(!v)continue;
+    R.dummy.position.set(-BS/2+(x+0.5)*cell, hgt/2, -BS/2+(y+0.5)*cell);
+    R.dummy.scale.set(s,hgt,s); R.dummy.rotation.set(0,0,0); R.dummy.updateMatrix();
+    if(v===1){ R.inst1.setMatrixAt(c1++,R.dummy.matrix); } else { R.inst2.setMatrixAt(c2++,R.dummy.matrix); }
+  }
+  R.inst1.count=c1; R.inst2.count=c2;
+  R.inst1.instanceMatrix.needsUpdate=true; R.inst2.instanceMatrix.needsUpdate=true;
+}
+function updateCamera(){
+  const t=R.target, sp=Math.sin(R.pol), cp=Math.cos(R.pol);
+  R.camera.position.set(t.x+R.dist*sp*Math.sin(R.az), t.y+R.dist*cp, t.z+R.dist*sp*Math.cos(R.az));
+  R.camera.lookAt(t);
+}
+function resize3D(){
+  if(!three.ready) return;
+  const size=Math.max(1,board3d.getBoundingClientRect().width);
+  R.renderer.setSize(size,size,false); R.camera.aspect=1; R.camera.updateProjectionMatrix();
+}
+function loop3d(){
+  R.raf=requestAnimationFrame(loop3d);
+  if(!R.dragging && S.phase!=='place') R.az+=0.0016;   // gentle idle auto-rotate
+  updateCamera(); R.renderer.render(R.scene,R.camera);
+}
+function startLoop(){ if(!R.raf) loop3d(); }
+function stopLoop(){ if(R.raf){ cancelAnimationFrame(R.raf); R.raf=null; } }
+function pick3D(clientX,clientY){
+  const rect=board3d.getBoundingClientRect();
+  const nx=((clientX-rect.left)/rect.width)*2-1, ny=-(((clientY-rect.top)/rect.height)*2-1);
+  R.ray.setFromCamera({x:nx,y:ny},R.camera);
+  const hit=R.ray.intersectObject(R.plane,false); if(!hit.length)return null;
+  const pt=hit[0].point, cell=BS/S.w;
+  const x=Math.floor((pt.x+BS/2)/cell), y=Math.floor((pt.z+BS/2)/cell);
+  if(x<0||y<0||x>=S.w||y>=S.h)return null; return {x:x,y:y};
+}
+function bind3DEvents(){
+  const el=R.renderer.domElement;
+  el.addEventListener('pointerdown',function(e){ R.dragging=true; R.moved=0; R.lastX=e.clientX; R.lastY=e.clientY; try{el.setPointerCapture(e.pointerId);}catch(_){} });
+  el.addEventListener('pointermove',function(e){
+    if(!R.dragging)return;
+    const dx=e.clientX-R.lastX, dy=e.clientY-R.lastY; R.lastX=e.clientX; R.lastY=e.clientY;
+    R.moved+=Math.abs(dx)+Math.abs(dy);
+    R.az-=dx*0.008; R.pol=Math.max(0.2,Math.min(1.45,R.pol-dy*0.006));
+  });
+  el.addEventListener('pointerup',function(e){
+    R.dragging=false;
+    if(R.moved<6 && S.phase==='place'){ const c=pick3D(e.clientX,e.clientY); if(c) placeAt(c.x,c.y); }
+  });
+  el.addEventListener('wheel',function(e){ e.preventDefault(); R.dist=Math.max(BS*0.7,Math.min(BS*3.2,R.dist*(1+(e.deltaY>0?0.08:-0.08)))); },{passive:false});
+}
+function setView(v){
+  S.view=v; try{localStorage.setItem('cw_view',v);}catch(e){}
+  document.querySelectorAll('.vbtn').forEach(function(b){ b.classList.toggle('on',b.dataset.view===v); });
+  if(v==='3d'){
+    canvas.style.display='none'; board3d.style.display='';
+    ensure3D().then(function(ok){ if(ok){ resize3D(); if(S.grid) draw3d(); startLoop(); } });
+  }else{
+    stopLoop(); board3d.style.display='none'; canvas.style.display='';
+    if(S.grid) draw2d();
+  }
+}
+(function initView(){
+  document.querySelectorAll('.vbtn').forEach(function(b){ b.addEventListener('click',function(){ setView(b.dataset.view); }); });
+  let v='2d'; try{ const x=localStorage.getItem('cw_view'); if(x==='3d'||x==='2d') v=x; }catch(e){}
+  setView(v);
+})();
 
 // ---- Language switcher + initial render ----
 (function initLang(){

@@ -43,6 +43,7 @@ WebSocket protocol:
 
 - **Backend:** Python 3.10+ · FastAPI + WebSocket (`uvicorn --reload`) · **numpy** engine
 - **Frontend:** React 19 + TypeScript · **Vite 6** · **Tailwind v4** + shadcn-style tokens · Canvas rendering
+- **3D view:** optional **Three.js** 3D board with a **2D / 3D** toggle (drag to orbit, scroll to zoom, click to place) — `play.html` lazy-loads Three.js from a CDN, the React app uses the `three` package
 - **Shared:** TypeScript package for grid/protocol types (`packages/shared`)
 - **i18n:** built-in UI localization (English / 繁體中文 / 日本語), remembered in `localStorage` — in both the React app and `play.html`
 - **Tooling:** npm workspaces · helper scripts `dev.sh` / `run.sh` / `preview.sh` / `share.sh` · GitHub **Codespaces** dev container (`.devcontainer/`)
@@ -77,15 +78,31 @@ Modes:
 - 🤖 **vs Bot** — play against an AI that auto-places.
 - 🌐 **Online** — two players enter the **same room code**; each places, then presses **Ready**; the server evolves and broadcasts to both.
 
+Switch the board between **2D and 3D** at any time with the toggle above it — in 3D: **drag** to orbit, **scroll** to zoom, **click** a cell to place.
+
 Default settings: **32×32** board · budget **18** · **24** generations per round · **3** rounds · wrap **on**.
 
 ---
 
 ## 🏆 Win / Lose Conditions
 
-- After evolution, your **score = the number of live cells of your color**.
-- The player with the higher score **wins that round**; an equal count is a **round tie**.
-- Scores **accumulate across rounds** (default 3). The **highest cumulative total wins the match**; an equal total is a **draw**.
+**Per round** — when the cells stop evolving (after the set number of generations), the board freezes and we simply **count how many live cells each color has**:
+
+- **Your round score = the number of your surviving cells.** Blue counts blue cells, Red counts red cells.
+- Whoever has **more cells wins that round**. Equal counts = a **round tie**.
+
+**Per match** — each round's cell count is **added to a running total**. After the final round, the **higher running total wins the match**.
+
+Worked example (best of 3 rounds):
+
+| Round | Blue cells alive | Red cells alive | Round winner |
+| --- | --- | --- | --- |
+| 1 | 40 | 28 | 🔵 Blue |
+| 2 | 15 | 33 | 🔴 Red |
+| 3 | 22 | 20 | 🔵 Blue |
+| **Total** | **77** | **81** | 🔴 **Red** |
+
+**Result: Red wins the match (81 > 77).** Note the match is decided by the **total number of cells across all rounds**, not by how many rounds you won — here Blue won 2 of the 3 rounds but still lost the match. If the totals are equal, the match is a **draw**.
 
 Strategy: build gliders to invade, blinkers to hold territory, and exploit the majority-color birth rule to *convert* your opponent's cells into your own.
 
