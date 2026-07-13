@@ -1,0 +1,24 @@
+{
+  "name": "Cell Wars",
+  "image": "mcr.microsoft.com/devcontainers/python:3.12",
+  "features": {
+    "ghcr.io/devcontainers/features/node:1": { "version": "20" }
+  },
+  "forwardPorts": [5173, 8787],
+  "portsAttributes": {
+    "5173": { "label": "Web (Vite)", "onAutoForward": "openPreview" },
+    "8787": { "label": "API (FastAPI WebSocket)", "onAutoForward": "silent" }
+  },
+  "postCreateCommand": "npm install && python3 -m venv server-py/.venv && server-py/.venv/bin/pip install -r server-py/requirements.txt",
+  "postAttachCommand": "echo 'Ready. Run: bash dev.sh  (Python backend on 8787 + Vite web on 5173)'",
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "ms-python.python",
+        "dbaeumer.vscode-eslint",
+        "esbenp.prettier-vscode",
+        "bradlc.vscode-tailwindcss"
+      ]
+    }
+  }
+}

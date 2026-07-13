@@ -1,0 +1,16 @@
+{
+  "name": "cell-wars",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Cell Wars — competitive multiplayer Conway's Game of Life (Python backend)",
+  "workspaces": [
+    "packages/*",
+    "web"
+  ],
+  "scripts": {
+    "dev": "echo '請用 bash dev.sh 一鍵啟動 Python 後端 + 前端，或 npm run dev:web 只起前端'",
+    "dev:web": "npm run dev --workspace @cell-wars/web",
+    "build": "npm run build --workspace @cell-wars/web",
+    "typecheck": "npm run typecheck --workspaces --if-present"
+  }
+}
