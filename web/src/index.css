@@ -53,12 +53,29 @@ body {
 
 /* Centres the board (2D or 3D) within its column / the full width. */
 .stage {
+	position: relative;
 	display: flex;
 	align-items: center;
 	justify-content: center;
 }
 
+/* Floating 2D/3D switch, pinned to the top-right of the board view. */
+.view-toggle {
+	position: absolute;
+	top: 10px;
+	right: 10px;
+	z-index: 5;
+	display: flex;
+	gap: 6px;
+	padding: 5px;
+	border-radius: 999px;
+	background: rgba(13, 15, 20, 0.6);
+	border: 1px solid #2c3543;
+	backdrop-filter: blur(6px);
+}
+
 .card {
+	position: relative;
 	background: var(--panel);
 	border: 1px solid #262d3a;
 	border-radius: 16px;
@@ -340,4 +357,118 @@ label {
 
 .cell .disc.hint {
 	animation: hintPulse 1.5s ease-out infinite;
+}
+
+/* Turn indicator: large, highlighted status badge. */
+.badge.status {
+	font-size: 20px;
+	padding: 12px 18px;
+	justify-content: center;
+	transition: background 0.2s ease, color 0.2s ease;
+}
+
+.badge.status.tone-mine {
+	background: linear-gradient(180deg, #5aa6ff, #3b82f6);
+	color: #061018;
+	font-weight: 800;
+	animation: turnPulse 1.6s ease-out infinite;
+}
+
+.badge.status.tone-theirs {
+	background: var(--panel-2);
+	color: var(--muted);
+	font-weight: 700;
+	opacity: 0.85;
+}
+
+@keyframes turnPulse {
+	0%,
+	100% {
+		box-shadow: 0 0 0 0 rgba(90, 166, 255, 0.55);
+	}
+	50% {
+		box-shadow: 0 0 0 10px rgba(90, 166, 255, 0);
+	}
+}
+
+/* Win / lose end screen. */
+.result-overlay {
+	position: absolute;
+	inset: 0;
+	z-index: 20;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	border-radius: 16px;
+	background: rgba(6, 9, 14, 0.72);
+	backdrop-filter: blur(4px);
+	animation: fadeIn 0.3s ease;
+}
+
+@keyframes fadeIn {
+	from {
+		opacity: 0;
+	}
+	to {
+		opacity: 1;
+	}
+}
+
+.result-card {
+	text-align: center;
+	padding: 32px 40px;
+	border-radius: 20px;
+	background: var(--panel);
+	border: 1px solid #2c3543;
+	box-shadow: 0 30px 80px rgba(0, 0, 0, 0.6);
+	animation: popIn 0.45s cubic-bezier(0.18, 0.89, 0.32, 1.28);
+}
+
+.result-overlay.win .result-card {
+	box-shadow: 0 0 0 2px rgba(255, 209, 102, 0.5), 0 30px 80px rgba(0, 0, 0, 0.6);
+}
+
+@keyframes popIn {
+	from {
+		transform: scale(0.6);
+		opacity: 0;
+	}
+	to {
+		transform: scale(1);
+		opacity: 1;
+	}
+}
+
+.result-emoji {
+	font-size: 72px;
+	line-height: 1;
+	animation: resultBounce 1s ease-in-out infinite;
+}
+
+@keyframes resultBounce {
+	0%,
+	100% {
+		transform: translateY(0) rotate(0deg);
+	}
+	50% {
+		transform: translateY(-12px) rotate(-6deg);
+	}
+}
+
+.result-title {
+	font-size: 32px;
+	font-weight: 800;
+	margin: 10px 0 20px;
+}
+
+.result-overlay.win .result-title {
+	color: #ffd166;
+}
+
+.result-overlay.lose .result-title {
+	color: var(--muted);
+}
+
+.result-actions {
+	justify-content: center;
 }

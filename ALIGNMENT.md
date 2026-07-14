@@ -1,5 +1,7 @@
 # Project alignment with the D8 assignment
 
+**Languages:** [English](./ALIGNMENT.en.md) · [繁體中文](./ALIGNMENT.zh-TW.md) · [简体中文](./ALIGNMENT.zh-CN.md) · [日本語](./ALIGNMENT.ja.md)
+
 Reference: **D8_conway_game_of_life** (Conway's Game of Life — the numpy learning
 core of the original assignment).
 

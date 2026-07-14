@@ -2,11 +2,10 @@ import { useI18n } from "../i18n"
 
 interface HudProps {
 	statusText: string
+	statusTone: "mine" | "theirs" | "none"
 	winnerText: string | null
 	moveCount: number
 	hintText: string | null
-	view: "2d" | "3d"
-	setView: (v: "2d" | "3d") => void
 	onRematch: () => void
 	onBack: () => void
 	canRematch: boolean
@@ -31,11 +30,10 @@ function LanguageChips() {
 
 export default function Hud({
 	statusText,
+	statusTone,
 	winnerText,
 	moveCount,
 	hintText,
-	view,
-	setView,
 	onRematch,
 	onBack,
 	canRematch,
@@ -43,7 +41,7 @@ export default function Hud({
 	const { t } = useI18n()
 	return (
 		<div className="hud">
-			<div className="badge">
+			<div className={`badge status ${winnerText ? "" : `tone-${statusTone}`}`}>
 				<span>{winnerText ?? statusText}</span>
 			</div>
 
@@ -53,24 +51,6 @@ export default function Hud({
 				<span className="badge">
 					{t("moves")}: {moveCount}
 				</span>
-			</div>
-
-			<div>
-				<label>{t("view")}</label>
-				<div className="row">
-					<button
-						className={`chip ${view === "2d" ? "active" : ""}`}
-						onClick={() => setView("2d")}
-					>
-						{t("view2d")}
-					</button>
-					<button
-						className={`chip ${view === "3d" ? "active" : ""}`}
-						onClick={() => setView("3d")}
-					>
-						{t("view3d")}
-					</button>
-				</div>
 			</div>
 
 			<div>

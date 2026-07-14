@@ -15,11 +15,69 @@ client, so online play can never drift from local play.
 > Note on naming: Cloudflare's SQL database product is **D1** and its object
 > storage is **R2** (there is no "D2"/"R1").
 
-## 0. Local 1:1 emulation first (recommended)
+## 0. Authentication — API token (no interactive login)
+
+Instead of the browser-based `wrangler login` (OAuth), this project authenticates
+with a **Cloudflare API token**. This works headlessly and is the right choice
+for CI, Codespaces, and scripted deploys.
+
+### 0.1 Create the token
+
+Cloudflare dashboard → **My Profile → API Tokens → Create Token**. Use
+“Create Custom Token” and grant these permissions:
+
+| Type | Permission | Access |
+|---|---|---|
+| Account | Workers Scripts | Edit |
+| Account | Workers R2 Storage | Edit |
+| Account | D1 | Edit |
+| Account | Cloudflare Pages | Edit |
+| Account | Account Settings | Read |
+
+Scope it to your account, create it, and copy the token value (shown once).
+
+You also need your **Account ID** (dashboard → Workers & Pages → right sidebar,
+or any zone's overview page).
+
+### 0.2 Provide the credentials as environment variables
+
+Wrangler automatically picks these up for **every** command (`deploy`, `d1`,
+`r2`, `pages`, `dev`):
+
+```bash
+export CLOUDFLARE_API_TOKEN="your-api-token"
+export CLOUDFLARE_ACCOUNT_ID="your-account-id"
+```
+
+For local convenience you can keep them in an untracked `worker/.env` file and
+`source` it (do **not** commit real tokens):
+
+```bash
+# worker/.env  (git-ignored)
+CLOUDFLARE_API_TOKEN=your-api-token
+CLOUDFLARE_ACCOUNT_ID=your-account-id
+```
+
+```bash
+cd worker && set -a && . ./.env && set +a
+```
+
+Verify the token is being used:
+
+```bash
+cd worker && npx wrangler whoami        # should show “authenticated via API token”
+```
+
+> In **GitHub Actions / Pages CI**, add `CLOUDFLARE_API_TOKEN` and
+> `CLOUDFLARE_ACCOUNT_ID` as repository/project secrets — the same variable
+> names — and every wrangler step authenticates automatically. Never run
+> `wrangler login` in CI.
+
+## 1. Local 1:1 emulation first (recommended)
 
 `wrangler dev` runs the Worker in the real Workers runtime (workerd) with a
 **local D1 (real SQLite)** and **local R2** under `worker/.wrangler/`. This is a
-full 1:1 mirror of production — no cloud account needed to develop.
+full 1:1 mirror of production and needs **no** token — everything runs offline.
 
 ```bash
 npm install                 # once, from the repo root (all workspaces)
@@ -43,31 +101,32 @@ wrangler d1 execute cell-wars-db --local --command "SELECT * FROM users"
 wrangler d1 execute cell-wars-db --local --command "SELECT * FROM games"
 ```
 
-## 1. Create the cloud D1 + R2 (once)
+## 2. Create the cloud D1 + R2 (once)
+
+With the API token exported (step 0.2):
 
 ```bash
 cd worker
-wrangler login
 wrangler d1 create cell-wars-db          # paste the printed database_id into wrangler.toml
 wrangler r2 bucket create cell-wars-archive
 npm run db:remote                        # create the tables in the cloud D1
 ```
 
 Edit `worker/wrangler.toml` and replace `REPLACE_WITH_YOUR_D1_DATABASE_ID` with
-the id from `d1 create`.
+the id from `d1 create`. (No `wrangler login` — the token handles auth.)
 
-## 2. Deploy the Worker
+## 3. Deploy the Worker
 
 ```bash
 cd worker
-npm run deploy                            # wrangler deploy
+npm run deploy                            # wrangler deploy (uses the API token)
 ```
 
 Wrangler prints the Worker URL, e.g.
 `https://cell-wars-worker.<your-subdomain>.workers.dev`. The WebSocket endpoint
 is that URL + `/ws` (so `wss://.../ws`).
 
-## 3. Deploy the frontend to Pages
+## 4. Deploy the frontend to Pages
 
 Create a Pages project from this repo with:
 
@@ -79,7 +138,7 @@ Create a Pages project from this repo with:
 The client appends `?room=<code>` automatically, so it reaches the right
 Durable Object. `web/public/_redirects` provides the SPA fallback.
 
-CLI alternative:
+CLI alternative (API token in the environment):
 
 ```bash
 npm install
