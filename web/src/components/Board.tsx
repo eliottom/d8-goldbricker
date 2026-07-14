@@ -1,85 +1,72 @@
-import { useEffect, useRef } from "react"
-import type { CSSProperties } from "react"
+import {
+	COLS,
+	ROWS,
+	EMOJI_OF,
+	pieceAt,
+	terrainKind,
+	type GameState,
+} from "@cell-wars/shared"
+
+export interface Coord {
+	col: number
+	row: number
+}
 
 interface BoardProps {
-	grid: Uint8Array
-	width: number
-	height: number
-	interactive: boolean
-	onCell?: (index: number) => void
+	state: GameState
+	selected: Coord | null
+	legal: Coord[]
+	hints: Coord[]
+	flip: boolean
+	onCell: (col: number, row: number) => void
 }
 
-const P1 = "#4c9dff"
-const P2 = "#ff6b5e"
-
-export function Board({ grid, width, height, interactive, onCell }: BoardProps) {
-	const ref = useRef<HTMLCanvasElement>(null)
-
-	useEffect(() => {
-		const canvas = ref.current
-		if (!canvas) return
-		const ctx = canvas.getContext("2d")!
-		const W = canvas.width
-		const cs = W / width
-		ctx.fillStyle = "#0a0c10"
-		ctx.fillRect(0, 0, W, W)
-		ctx.strokeStyle = "rgba(255,255,255,.045)"
-		ctx.lineWidth = 1
-		for (let i = 0; i <= width; i++) {
-			ctx.beginPath()
-			ctx.moveTo(i * cs, 0)
-			ctx.lineTo(i * cs, W)
-			ctx.stroke()
-			ctx.beginPath()
-			ctx.moveTo(0, i * cs)
-			ctx.lineTo(W, i * cs)
-			ctx.stroke()
-		}
-		const r = Math.max(2, cs * 0.16)
-		for (let y = 0; y < height; y++) {
-			for (let x = 0; x < width; x++) {
-				const v = grid[y * width + x]
-				if (!v) continue
-				ctx.fillStyle = v === 1 ? P1 : P2
-				roundRect(ctx, x * cs + cs * 0.06, y * cs + cs * 0.06, cs * 0.88, cs * 0.88, r)
-				ctx.fill()
-			}
-		}
-	}, [grid, width, height])
-
-	function handle(e: React.MouseEvent<HTMLCanvasElement>) {
-		if (!interactive || !onCell) return
-		const canvas = ref.current!
-		const rect = canvas.getBoundingClientRect()
-		const x = Math.floor(((e.clientX - rect.left) / rect.width) * width)
-		const y = Math.floor(((e.clientY - rect.top) / rect.height) * height)
-		if (x < 0 || y < 0 || x >= width || y >= height) return
-		onCell(y * width + x)
-	}
-
-	const canvasStyle: CSSProperties = {
-		imageRendering: "pixelated",
-		cursor: interactive ? "crosshair" : "default",
-	}
+export default function Board({ state, selected, legal, hints, flip, onCell }: BoardProps) {
+	const rows = Array.from({ length: ROWS }, (_, i) => i)
+	const cols = Array.from({ length: COLS }, (_, i) => i)
+	const legalKey = new Set(legal.map((d) => `${d.col},${d.row}`))
+	const hintKey = new Set(hints.map((d) => `${d.col},${d.row}`))
 
 	return (
-		<canvas
-			ref={ref}
-			width={600}
-			height={600}
-			onMouseDown={handle}
-			className="w-full max-w-[600px] aspect-square rounded-xl border border-white/10 bg-[#0a0c10] touch-none"
-			style={canvasStyle}
-		/>
+		<div className="board-wrap">
+			<div className="board">
+				{rows.map((dr) =>
+					cols.map((dc) => {
+						const col = flip ? COLS - 1 - dc : dc
+						const row = flip ? ROWS - 1 - dr : dr
+						const kind = terrainKind(col, row)
+						const piece = pieceAt(state.pieces, col, row)
+						const isSel = selected != null && selected.col === col && selected.row === row
+						const isLegal = legalKey.has(`${col},${row}`)
+						const cls = ["cell", kind, isSel ? "selected" : ""].join(" ").trim()
+						return (
+							<div
+								key={`${col}-${row}`}
+								className={cls}
+								onClick={() => onCell(col, row)}
+								role="button"
+								aria-label={`cell ${col},${row}`}
+							>
+								{piece ? (
+									<span
+										className={`disc ${piece.owner === 1 ? "p1" : "p2"}${
+											hintKey.has(`${col},${row}`) ? " hint" : ""
+										}`}
+									>
+										<span className="glyph">{EMOJI_OF[piece.animal]}</span>
+									</span>
+								) : kind === "den" ? (
+									<span className="glyph">{"\u2302"}</span>
+								) : kind === "trap" ? (
+									<span className="glyph">{"\u2716"}</span>
+								) : null}
+								{isLegal && !piece ? <span className="dot" /> : null}
+								{isLegal && piece ? <span className="ring" /> : null}
+							</div>
+						)
+					}),
+				)}
+			</div>
+		</div>
 	)
-}
-
-function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number) {
-	ctx.beginPath()
-	ctx.moveTo(x + r, y)
-	ctx.arcTo(x + w, y, x + w, y + h, r)
-	ctx.arcTo(x + w, y + h, x, y + h, r)
-	ctx.arcTo(x, y + h, x, y, r)
-	ctx.arcTo(x, y, x + w, y, r)
-	ctx.closePath()
 }

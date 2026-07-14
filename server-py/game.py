@@ -1,205 +1,172 @@
 # -*- coding: utf-8 -*-
-"""
-Cell Wars - framework-agnostic game state machine (unit-testable, no FastAPI).
+"""Room / session management for online Jungle Chess.
 
-main.py only wraps the WebSocket into a Conn that exposes `async send(dict)`;
-all room / matchmaking / evolution logic lives here so it can be tested with a
-fake Conn.
+The core is synchronous and testable (see test_game.py); main.py wraps it with
+an async FastAPI WebSocket handler. Each Session collects outgoing messages in
+``outbox``; the transport layer flushes them to the real socket.
 """
 from __future__ import annotations
 
-import asyncio
-from dataclasses import dataclass, field
-from typing import Optional
+import unicodedata
+from typing import Dict, List, Optional
 
-import numpy as np
-
-import engine
-
-DEFAULT_SETTINGS = {
-    "width": 32,
-    "height": 32,
-    "budget": 18,
-    "gens": 24,
-    "rounds": 3,
-    "wrap": True,
-}
+import engine as E
 
 
-@dataclass
-class Player:
-    slot: int
-    name: str
-    conn: object  # any object exposing async send(dict)
-    ready: bool = False
+def normalize_room_id(raw: object) -> str:
+    """Match room codes leniently: NFKC (full-width -> ascii), trim, casefold."""
+    return unicodedata.normalize("NFKC", str(raw)).strip().casefold()
 
 
-@dataclass
 class Room:
-    id: str
-    settings: dict
-    grid: np.ndarray
-    players: list = field(default_factory=list)
-    phase: str = "lobby"
-    round: int = 1
-    cum: dict = field(default_factory=lambda: {"p1": 0, "p2": 0})
-    evolving: bool = False
+    def __init__(self, room_id: str) -> None:
+        self.id = room_id
+        self.state = E.initial_state()
+        self.phase = "lobby"  # lobby | play | over
+        self.players: Dict[int, "Session"] = {}
+        self.names: Dict[int, str] = {}
 
+    def free_slot(self) -> Optional[int]:
+        for slot in (1, 2):
+            if slot not in self.players:
+                return slot
+        return None
 
-async def _safe_send(conn, msg: dict) -> None:
-    try:
-        await conn.send(msg)
-    except Exception:
-        pass
+    def state_msg(self) -> dict:
+        s = self.state
+        return {
+            "t": "state",
+            "pieces": [p.to_dict() for p in s.pieces if p.alive],
+            "turn": s.turn,
+            "winner": s.winner,
+            "moveCount": s.move_count,
+        }
+
+    def broadcast(self, msg: dict) -> None:
+        for sess in self.players.values():
+            sess.send(msg)
 
 
 class GameHub:
     def __init__(self) -> None:
-        self.rooms: dict[str, Room] = {}
+        self.rooms: Dict[str, Room] = {}
 
-    def get_room(self, room_id: str) -> Room:
-        r = self.rooms.get(room_id)
-        if r is None:
-            s = dict(DEFAULT_SETTINGS)
-            r = Room(id=room_id, settings=s, grid=engine.create_grid(s["width"], s["height"]))
-            self.rooms[room_id] = r
-        return r
+    def get_room(self, raw: object) -> Room:
+        key = normalize_room_id(raw)
+        room = self.rooms.get(key)
+        if room is None:
+            room = Room(key)
+            self.rooms[key] = room
+        return room
 
-    async def broadcast(self, room: Room, msg: dict) -> None:
-        await asyncio.gather(*[_safe_send(p.conn, msg) for p in room.players])
-
-    async def send_grid(self, room: Room) -> None:
-        await self.broadcast(
-            room,
-            {"t": "grid", "grid": engine.encode_grid(room.grid), "live": engine.score(room.grid)},
-        )
-
-    async def send_phase(self, room: Room, conn) -> None:
-        """Send the current phase to a single connection (so a late joiner is not stuck in the lobby)."""
-        await _safe_send(conn, {"t": "phase", "phase": room.phase, "round": room.round})
-
-    async def start_placement(self, room: Room) -> None:
-        room.phase = "place"
-        for p in room.players:
-            p.ready = False
-        await self.broadcast(room, {"t": "phase", "phase": "place", "round": room.round})
-        await self.send_grid(room)
-
-    async def run_evolution(self, room: Room) -> None:
-        if room.evolving:
-            return
-        room.evolving = True
-        room.phase = "evolve"
-        await self.broadcast(room, {"t": "phase", "phase": "evolve", "round": room.round})
-        wrap = room.settings["wrap"]
-        for _ in range(room.settings["gens"]):
-            room.grid = engine.step(room.grid, wrap)
-            await self.send_grid(room)
-            await asyncio.sleep(0.09)
-        room.evolving = False
-        await self.conclude_round(room)
-
-    async def conclude_round(self, room: Room) -> None:
-        sc = engine.score(room.grid)
-        room.cum["p1"] += sc["p1"]
-        room.cum["p2"] += sc["p2"]
-        final = room.round >= room.settings["rounds"]
-        await self.broadcast(
-            room,
-            {
-                "t": "result",
-                "round": room.round,
-                "roundScore": sc,
-                "cumScore": dict(room.cum),
-                "final": final,
-            },
-        )
-        if final:
-            room.phase = "over"
+    # -- message dispatch --------------------------------------------------
+    def handle(self, session: "Session", msg: dict) -> None:
+        t = msg.get("t")
+        if t == "join":
+            self._join(session, msg)
+        elif t == "move":
+            self._move(session, msg)
+        elif t == "rematch":
+            self._rematch(session)
         else:
-            room.phase = "between"
-            room.round += 1
-            await asyncio.sleep(2.5)
-            if room.id in self.rooms:
-                await self.start_placement(room)
+            session.send({"t": "error", "message": "unknown message", "code": "bad_message"})
+
+    def _join(self, session: "Session", msg: dict) -> None:
+        key = normalize_room_id(msg.get("room", ""))
+        if not key:
+            session.send({"t": "error", "message": "invalid room", "code": "invalid_room"})
+            return
+        room = self.get_room(key)
+        slot = room.free_slot()
+        if slot is None:
+            session.send({"t": "error", "message": "room is full", "code": "room_full"})
+            return
+        session.room = room
+        session.slot = slot
+        session.name = str(msg.get("name") or f"Player {slot}")
+        room.players[slot] = session
+        room.names[slot] = session.name
+        session.send({"t": "joined", "slot": slot, "room": room.id})
+        # Tell each side about the other.
+        other = 2 if slot == 1 else 1
+        if other in room.players:
+            session.send({"t": "peer", "connected": True, "name": room.names.get(other)})
+            room.players[other].send({"t": "peer", "connected": True, "name": session.name})
+        else:
+            session.send({"t": "peer", "connected": False})
+        # Start once both seats are taken.
+        if len(room.players) == 2:
+            room.phase = "play"
+            room.broadcast({"t": "phase", "phase": room.phase})
+            room.broadcast(room.state_msg())
+        else:
+            session.send({"t": "phase", "phase": "lobby"})
+
+    def _move(self, session: "Session", msg: dict) -> None:
+        room = session.room
+        if room is None or session.slot is None:
+            session.send({"t": "error", "message": "not in a room", "code": "no_room"})
+            return
+        if room.phase != "play":
+            session.send({"t": "error", "message": "not started", "code": "not_started"})
+            return
+        try:
+            piece_id = str(msg["pieceId"])
+            to_col = int(msg["toCol"])
+            to_row = int(msg["toRow"])
+        except Exception:
+            session.send({"t": "error", "message": "bad move", "code": "bad_message"})
+            return
+        try:
+            new_state, _cap = E.apply_move(room.state, session.slot, piece_id, to_col, to_row)
+        except E.MoveError as e:
+            session.send({"t": "error", "message": e.code, "code": e.code})
+            return
+        room.state = new_state
+        room.broadcast(room.state_msg())
+        if new_state.winner:
+            room.phase = "over"
+            room.broadcast({"t": "phase", "phase": "over"})
+
+    def _rematch(self, session: "Session") -> None:
+        room = session.room
+        if room is None:
+            session.send({"t": "error", "message": "not in a room", "code": "no_room"})
+            return
+        room.state = E.initial_state()
+        room.phase = "play" if len(room.players) == 2 else "lobby"
+        room.broadcast({"t": "phase", "phase": room.phase})
+        room.broadcast(room.state_msg())
+
+    def disconnect(self, session: "Session") -> None:
+        room = session.room
+        if room is None or session.slot is None:
+            return
+        if room.players.get(session.slot) is session:
+            del room.players[session.slot]
+        room.phase = "lobby"
+        for s in room.players.values():
+            s.send({"t": "peer", "connected": False})
+            s.send({"t": "phase", "phase": "lobby"})
+        if not room.players:
+            self.rooms.pop(room.id, None)
+        session.room = None
+        session.slot = None
 
 
 class Session:
-    """Lifecycle and message handling for a single WebSocket connection."""
-
-    def __init__(self, hub: GameHub, conn) -> None:
+    def __init__(self, hub: GameHub) -> None:
         self.hub = hub
-        self.conn = conn
         self.room: Optional[Room] = None
-        self.me: Optional[Player] = None
+        self.slot: Optional[int] = None
+        self.name: Optional[str] = None
+        self.outbox: List[dict] = []
 
-    async def handle(self, msg: dict) -> None:
-        t = msg.get("t")
-        hub = self.hub
+    def send(self, msg: dict) -> None:
+        self.outbox.append(msg)
 
-        if t == "join":
-            room = hub.get_room(msg["room"])
-            if len(room.players) >= 2:
-                await _safe_send(self.conn, {"t": "error", "message": "Room is full", "code": "room_full"})
-                return
-            slot = 2 if any(p.slot == 1 for p in room.players) else 1
-            me = Player(slot=slot, name=msg.get("name") or f"Player {slot}", conn=self.conn)
-            room.players.append(me)
-            self.room = room
-            self.me = me
-            await _safe_send(self.conn, {"t": "joined", "slot": slot, "room": room.id, "settings": room.settings})
-            await hub.broadcast(room, {"t": "peer", "connected": True, "name": me.name})
-            if len(room.players) == 2 and room.phase == "lobby":
-                await hub.start_placement(room)
-            else:
-                # Always tell a new joiner the current phase, whatever it is,
-                # so they never get stuck on "Waiting...".
-                await hub.send_phase(room, self.conn)
-                await hub.send_grid(room)
-            return
+    def handle(self, msg: dict) -> None:
+        self.hub.handle(self, msg)
 
-        room = self.room
-        me = self.me
-        if room is None or me is None:
-            return
-
-        if t == "place" and room.phase == "place":
-            budget = room.settings["budget"]
-            flat = room.grid.reshape(-1)
-            owned = int((flat == me.slot).sum())
-            for i in msg.get("cells", []):
-                if not isinstance(i, int) or i < 0 or i >= flat.size:
-                    continue
-                if flat[i] == me.slot:
-                    flat[i] = 0
-                    owned -= 1
-                elif flat[i] == 0 and owned < budget:
-                    flat[i] = me.slot
-                    owned += 1
-            await hub.send_grid(room)
-
-        elif t == "clear" and room.phase == "place":
-            room.grid[room.grid == me.slot] = 0
-            await hub.send_grid(room)
-
-        elif t == "ready" and room.phase == "place":
-            me.ready = True
-            await hub.broadcast(room, {"t": "ready", "slot": me.slot, "ready": True})
-            if len(room.players) == 2 and all(p.ready for p in room.players):
-                asyncio.create_task(hub.run_evolution(room))
-
-        elif t == "rematch" and room.phase == "over":
-            room.grid = engine.create_grid(room.settings["width"], room.settings["height"])
-            room.round = 1
-            room.cum = {"p1": 0, "p2": 0}
-            await hub.start_placement(room)
-
-    async def disconnect(self) -> None:
-        room = self.room
-        me = self.me
-        if room is None or me is None:
-            return
-        room.players = [p for p in room.players if p is not me]
-        await self.hub.broadcast(room, {"t": "peer", "connected": False, "name": me.name})
-        if not room.players:
-            self.hub.rooms.pop(room.id, None)
+    def disconnect(self) -> None:
+        self.hub.disconnect(self)

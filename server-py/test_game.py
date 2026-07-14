@@ -1,80 +1,105 @@
 # -*- coding: utf-8 -*-
-"""Room / matchmaking state machine tests (no FastAPI needed): python test_game.py"""
-import asyncio
+"""Room / session tests for game.py. Run: python3 test_game.py"""
+from __future__ import annotations
 
-import game
-
-
-class FakeConn:
-    def __init__(self, name):
-        self.name = name
-        self.sent = []
-
-    async def send(self, msg):
-        self.sent.append(msg)
-
-    def phases(self):
-        return [m["phase"] for m in self.sent if m["t"] == "phase"]
-
-    def joined(self):
-        return next((m for m in self.sent if m["t"] == "joined"), None)
+import engine as E
+from game import GameHub, Session
 
 
-async def test_clean_two_player_join():
-    hub = game.GameHub()
-    a, b = FakeConn("A"), FakeConn("B")
-    sa, sb = game.Session(hub, a), game.Session(hub, b)
-
-    await sa.handle({"t": "join", "room": "r1", "name": "A"})
-    assert "place" not in a.phases(), "A alone should not enter place"
-
-    await sb.handle({"t": "join", "room": "r1", "name": "B"})
-    assert "place" in a.phases(), "A should receive place after B joins"
-    assert "place" in b.phases(), "B should receive place"
-    assert {a.joined()["slot"], b.joined()["slot"]} == {1, 2}, "slots should be 1 and 2"
-    print("PASS clean two-player join -> both enter place")
+def _msgs(session):
+    out = session.outbox
+    session.outbox = []
+    return out
 
 
-async def test_late_joiner_midgame_no_hang():
-    """Reproduces the original bug: a late joiner used to hang forever when the room was no longer in the lobby."""
-    hub = game.GameHub()
-    a, b = FakeConn("A"), FakeConn("B")
-    sa, sb = game.Session(hub, a), game.Session(hub, b)
-    await sa.handle({"t": "join", "room": "r2", "name": "A"})
-    await sb.handle({"t": "join", "room": "r2", "name": "B"})  # phase -> place
-
-    await sa.disconnect()  # A leaves; room phase stays "place" with 1 player left
-    c = FakeConn("C")
-    sc = game.Session(hub, c)
-    await sc.handle({"t": "join", "room": "r2", "name": "C"})
-    assert "place" in c.phases(), "late joiner must receive the current phase (must not hang)"
-    print("PASS late joiner receives current phase (bug fixed)")
+def _types(msgs):
+    return [m["t"] for m in msgs]
 
 
-async def test_ready_starts_evolution():
-    hub = game.GameHub()
-    a, b = FakeConn("A"), FakeConn("B")
-    sa, sb = game.Session(hub, a), game.Session(hub, b)
-    await sa.handle({"t": "join", "room": "r3", "name": "A"})
-    await sb.handle({"t": "join", "room": "r3", "name": "B"})
-    room = hub.rooms["r3"]
-    room.settings["gens"] = 2
-    room.settings["rounds"] = 1  # avoid the 2.5s inter-round wait
-
-    await sa.handle({"t": "ready"})
-    await sb.handle({"t": "ready"})
-    await asyncio.sleep(0.4)  # let the run_evolution task finish
-    assert "evolve" in a.phases(), "both ready should move to evolve"
-    assert any(m["t"] == "result" for m in a.sent), "should receive result"
-    print("PASS both ready -> evolve -> result")
+def test_normalized_room_join():
+    hub = GameHub()
+    a, b = Session(hub), Session(hub)
+    a.handle({"t": "join", "room": "  Room-1 ", "name": "A"})
+    b.handle({"t": "join", "room": "room-1", "name": "B"})  # full-width/space/case differ
+    assert a.slot == 1 and b.slot == 2
+    assert a.room is b.room
+    assert a.room.phase == "play"
+    # both received a state message once the room filled
+    assert "state" in _types(a.outbox) and "state" in _types(b.outbox)
 
 
-async def main():
-    await test_clean_two_player_join()
-    await test_late_joiner_midgame_no_hang()
-    await test_ready_starts_evolution()
-    print("\nALL GAME TESTS PASSED")
+def test_invalid_room_rejected():
+    hub = GameHub()
+    a = Session(hub)
+    a.handle({"t": "join", "room": "   ", "name": "A"})
+    assert any(m.get("code") == "invalid_room" for m in a.outbox)
+    assert a.slot is None
+
+
+def test_room_full():
+    hub = GameHub()
+    a, b, c = Session(hub), Session(hub), Session(hub)
+    a.handle({"t": "join", "room": "r", "name": "A"})
+    b.handle({"t": "join", "room": "r", "name": "B"})
+    c.handle({"t": "join", "room": "r", "name": "C"})
+    assert any(m.get("code") == "room_full" for m in c.outbox)
+    assert c.slot is None
+
+
+def test_turn_enforced_and_broadcast():
+    hub = GameHub()
+    a, b = Session(hub), Session(hub)
+    a.handle({"t": "join", "room": "r", "name": "A"})
+    b.handle({"t": "join", "room": "r", "name": "B"})
+    _msgs(a); _msgs(b)
+    # Player 2 tries to move first -> rejected.
+    b.handle({"t": "move", "pieceId": "2-rat", "toCol": 6, "toRow": 3})
+    assert any(m.get("code") == "not_your_turn" for m in b.outbox)
+    _msgs(b)
+    # Player 1 makes a legal move -> both get a state broadcast.
+    a.handle({"t": "move", "pieceId": "1-rat", "toCol": 0, "toRow": 5})
+    assert "state" in _types(a.outbox)
+    assert "state" in _types(b.outbox)
+    assert a.room.state.turn == 2
+
+
+def test_win_broadcasts_over():
+    hub = GameHub()
+    a, b = Session(hub), Session(hub)
+    a.handle({"t": "join", "room": "r", "name": "A"})
+    b.handle({"t": "join", "room": "r", "name": "B"})
+    _msgs(a); _msgs(b)
+    # Set up a position where player 1 can step into player 2's den.
+    room = a.room
+    lion = E.Piece("1-lion", 1, "lion", 7, 3, 1)
+    cat = E.Piece("2-cat", 2, "cat", 2, 6, 6)
+    room.state = E.GameState(pieces=[lion, cat], turn=1)
+    a.handle({"t": "move", "pieceId": "1-lion", "toCol": 3, "toRow": 0})
+    assert room.state.winner == 1
+    assert "phase" in _types(b.outbox)
+    assert room.phase == "over"
+
+
+def test_rematch_resets():
+    hub = GameHub()
+    a, b = Session(hub), Session(hub)
+    a.handle({"t": "join", "room": "r", "name": "A"})
+    b.handle({"t": "join", "room": "r", "name": "B"})
+    a.room.state.move_count = 20
+    a.room.phase = "over"
+    _msgs(a); _msgs(b)
+    a.handle({"t": "rematch"})
+    assert a.room.state.move_count == 0
+    assert a.room.phase == "play"
+    assert "state" in _types(b.outbox)
+
+
+def main() -> None:
+    tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
+    for t in tests:
+        t()
+    print(f"OK: {len(tests)} game/room tests passed.")
 
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    main()

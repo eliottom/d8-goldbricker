@@ -1,24 +1,20 @@
 {
-  "name": "Cell Wars",
-  "image": "mcr.microsoft.com/devcontainers/python:3.12",
+  "name": "Jungle Clash",
+  "image": "mcr.microsoft.com/devcontainers/universal:2-linux",
   "features": {
-    "ghcr.io/devcontainers/features/node:1": { "version": "20" }
+    "ghcr.io/devcontainers/features/node:1": { "version": "20" },
+    "ghcr.io/devcontainers/features/python:1": { "version": "3.11" }
   },
-  "forwardPorts": [5173, 8787],
+  "forwardPorts": [5173, 8787, 4173],
   "portsAttributes": {
-    "5173": { "label": "Web (Vite)", "onAutoForward": "openPreview" },
-    "8787": { "label": "API (FastAPI WebSocket)", "onAutoForward": "silent" }
+    "5173": { "label": "web (vite)", "onAutoForward": "openBrowser" },
+    "8787": { "label": "api (fastapi)", "onAutoForward": "silent" },
+    "4173": { "label": "web (preview)", "onAutoForward": "silent" }
   },
-  "postCreateCommand": "npm install && python3 -m venv server-py/.venv && server-py/.venv/bin/pip install -r server-py/requirements.txt",
-  "postAttachCommand": "echo 'Ready. Run: bash dev.sh  (Python backend on 8787 + Vite web on 5173)'",
+  "postCreateCommand": "cd web && npm install && cd ../server-py && python3 -m venv .venv && ./.venv/bin/pip install -r requirements.txt",
   "customizations": {
     "vscode": {
-      "extensions": [
-        "ms-python.python",
-        "dbaeumer.vscode-eslint",
-        "esbenp.prettier-vscode",
-        "bradlc.vscode-tailwindcss"
-      ]
+      "extensions": ["dbaeumer.vscode-eslint", "ms-python.python"]
     }
   }
 }

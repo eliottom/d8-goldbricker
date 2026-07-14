@@ -1,95 +1,130 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import {
-	decodeGrid,
-	DEFAULT_SETTINGS,
-	type GameSettings,
-	type Phase,
-	type PlayerSlot,
+	initialState,
+	type GameState,
+	type Piece,
+	type Player,
 	type ServerMessage,
-	type ClientMessage,
 } from "@cell-wars/shared"
 
-export interface RoomState {
-	connected: boolean
-	slot: PlayerSlot | null
-	settings: GameSettings
-	phase: Phase
-	round: number
-	grid: Uint8Array
-	live: { p1: number; p2: number }
-	cum: { p1: number; p2: number }
-	result: { round: number; roundScore: { p1: number; p2: number }; final: boolean } | null
-	peerConnected: boolean
-	// Either an i18n key (e.g. "err.disconnected") or a raw server message.
-	error: string | null
+export type ConnStatus = "connecting" | "open" | "closed"
+
+function defaultWsUrl(): string {
+	const env = import.meta.env?.VITE_WS_URL
+	if (env) return env
+	if (typeof window === "undefined") return "ws://localhost:8787/ws"
+	const { protocol, hostname, port } = window.location
+	const wsProto = protocol === "https:" ? "wss:" : "ws:"
+	// GitHub Codespaces forwards each port as a subdomain like
+	// name-5173.app.github.dev -> swap the port segment to reach the backend.
+	if (hostname.endsWith(".app.github.dev")) {
+		return `${wsProto}//${hostname.replace(/-\d+\./, "-8787.")}/ws`
+	}
+	const host = port ? `${hostname}:8787` : hostname
+	return `${wsProto}//${host}/ws`
 }
 
-export function useRoom(wsUrl: string) {
+export interface RoomApi {
+	status: ConnStatus
+	slot: Player | null
+	phase: "lobby" | "play" | "over"
+	peerConnected: boolean
+	peerName: string | null
+	state: GameState
+	error: string | null
+	sendMove: (pieceId: string, toCol: number, toRow: number) => void
+	rematch: () => void
+}
+
+export function useRoom(room: string, name: string, active: boolean): RoomApi {
+	const [status, setStatus] = useState<ConnStatus>("connecting")
+	const [slot, setSlot] = useState<Player | null>(null)
+	const [phase, setPhase] = useState<"lobby" | "play" | "over">("lobby")
+	const [peerConnected, setPeerConnected] = useState(false)
+	const [peerName, setPeerName] = useState<string | null>(null)
+	const [state, setState] = useState<GameState>(() => initialState())
+	const [error, setError] = useState<string | null>(null)
 	const wsRef = useRef<WebSocket | null>(null)
-	const [state, setState] = useState<RoomState>({
-		connected: false,
-		slot: null,
-		settings: DEFAULT_SETTINGS,
-		phase: "lobby",
-		round: 1,
-		grid: new Uint8Array(DEFAULT_SETTINGS.width * DEFAULT_SETTINGS.height),
-		live: { p1: 0, p2: 0 },
-		cum: { p1: 0, p2: 0 },
-		result: null,
-		peerConnected: false,
-		error: null,
-	})
 
-	const connect = useCallback(
-		(room: string, name: string) => {
-			const ws = new WebSocket(wsUrl)
-			wsRef.current = ws
-			ws.onopen = () => {
-				setState((s) => ({ ...s, connected: true }))
-				send({ t: "join", room, name })
-			}
-			ws.onclose = () =>
-				setState((s) => ({
-					...s,
-					connected: false,
-					error: s.phase === "lobby" ? "err.disconnected" : s.error,
-				}))
-			ws.onerror = () => setState((s) => ({ ...s, error: "err.connect_failed" }))
-			ws.onmessage = (ev) => {
-				const msg: ServerMessage = JSON.parse(ev.data)
-				setState((s) => {
-					switch (msg.t) {
-						case "joined":
-							return { ...s, slot: msg.slot, settings: msg.settings }
-						case "peer":
-							return { ...s, peerConnected: msg.connected }
-						case "phase":
-							return { ...s, phase: msg.phase, round: msg.round, result: null }
-						case "grid":
-							return { ...s, grid: decodeGrid(msg.grid), live: msg.live }
-						case "result":
-							return {
-								...s,
-								cum: msg.cumScore,
-								result: { round: msg.round, roundScore: msg.roundScore, final: msg.final },
-							}
-						case "error":
-							return { ...s, error: msg.code ? `err.${msg.code}` : msg.message }
-						default:
-							return s
-					}
-				})
-			}
-		},
-		[wsUrl],
-	)
+	useEffect(() => {
+		if (!active || !room) return
+		const base = defaultWsUrl()
+		// Pass the room in the URL so a Cloudflare Worker can route to the right
+		// Durable Object. (The FastAPI backend ignores it and uses the join msg.)
+		const url = base + (base.includes("?") ? "&" : "?") + "room=" + encodeURIComponent(room)
+		const ws = new WebSocket(url)
+		wsRef.current = ws
+		setStatus("connecting")
 
-	const send = useCallback((msg: ClientMessage) => {
+		ws.onopen = () => {
+			setStatus("open")
+			ws.send(JSON.stringify({ t: "join", room, name }))
+		}
+		ws.onclose = () => setStatus("closed")
+		ws.onerror = () => setStatus("closed")
+		ws.onmessage = (ev) => {
+			let msg: ServerMessage
+			try {
+				msg = JSON.parse(ev.data as string)
+			} catch {
+				return
+			}
+			switch (msg.t) {
+				case "joined":
+					setSlot(msg.slot)
+					setError(null)
+					break
+				case "peer":
+					setPeerConnected(msg.connected)
+					setPeerName(msg.name ?? null)
+					break
+				case "phase":
+					setPhase(msg.phase)
+					break
+				case "state":
+					setState({
+						pieces: msg.pieces as Piece[],
+						turn: msg.turn,
+						winner: msg.winner,
+						moveCount: msg.moveCount,
+					})
+					break
+				case "error":
+					setError(msg.code ?? msg.message)
+					break
+			}
+		}
+
+		return () => {
+			ws.onmessage = null
+			ws.close()
+			wsRef.current = null
+		}
+	}, [active, room, name])
+
+	const sendMove = useCallback((pieceId: string, toCol: number, toRow: number) => {
 		const ws = wsRef.current
-		if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg))
+		if (ws && ws.readyState === WebSocket.OPEN) {
+			ws.send(JSON.stringify({ t: "move", pieceId, toCol, toRow }))
+		}
 	}, [])
 
-	useEffect(() => () => wsRef.current?.close(), [])
+	const rematch = useCallback(() => {
+		const ws = wsRef.current
+		if (ws && ws.readyState === WebSocket.OPEN) {
+			ws.send(JSON.stringify({ t: "rematch" }))
+		}
+	}, [])
 
-	return { state, connect, send }
+	return {
+		status,
+		slot,
+		phase,
+		peerConnected,
+		peerName,
+		state,
+		error,
+		sendMove,
+		rematch,
+	}
 }

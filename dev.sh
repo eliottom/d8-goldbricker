@@ -1,17 +1,25 @@
 #!/usr/bin/env bash
-# Full online-match dev stack: Python backend (FastAPI/8787) + Vite web (5173).
-set -e
-cd "$(dirname "$0")"
+# Start the FastAPI backend (:8787) and the Vite dev server (:5173) together.
+set -euo pipefail
+ROOT="$(cd "$(dirname "$0")" && pwd)"
 
-# 1) Python backend (auto-creates venv + installs deps).
-bash server-py/run.sh &
-BE=$!
-trap 'kill $BE 2>/dev/null' EXIT INT TERM
+cleanup() { kill 0 2>/dev/null || true; }
+trap cleanup EXIT INT TERM
 
-# 2) Web frontend.
-if [ ! -d node_modules ]; then
-  echo "Installing web dependencies (first run)..."
-  npm install
-fi
-echo "web -> http://localhost:5173 (Python backend -> 8787)"
-npm run dev:web
+# --- backend ---
+(
+  cd "$ROOT/server-py"
+  if [ ! -d .venv ]; then python3 -m venv .venv; fi
+  source .venv/bin/activate
+  pip install -q -r requirements.txt
+  uvicorn main:app --host 0.0.0.0 --port 8787
+) &
+
+# --- frontend ---
+(
+  cd "$ROOT/web"
+  if [ ! -d node_modules ]; then npm install; fi
+  npm run dev -- --host 0.0.0.0 --port 5173
+) &
+
+wait

@@ -1,0 +1,2 @@
+# Cloudflare Pages SPA fallback: serve the app shell for any deep link.
+/*    /index.html   200

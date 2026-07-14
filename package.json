@@ -2,15 +2,18 @@
   "name": "cell-wars",
   "version": "1.0.0",
   "private": true,
-  "description": "Cell Wars — competitive multiplayer Conway's Game of Life (Python backend)",
+  "description": "Jungle Clash — multiplayer Jungle Chess (Dou Shou Qi) web app with a Python/numpy learning core",
   "workspaces": [
     "packages/*",
-    "web"
+    "web",
+    "worker"
   ],
   "scripts": {
-    "dev": "echo '請用 bash dev.sh 一鍵啟動 Python 後端 + 前端，或 npm run dev:web 只起前端'",
+    "dev": "echo 'Use: bash dev.sh (starts FastAPI backend + Vite frontend). Or npm run dev:web for frontend only.'",
     "dev:web": "npm run dev --workspace @cell-wars/web",
     "build": "npm run build --workspace @cell-wars/web",
+    "dev:worker": "npm run dev --workspace @cell-wars/worker",
+    "deploy:worker": "npm run deploy --workspace @cell-wars/worker",
     "typecheck": "npm run typecheck --workspaces --if-present"
   }
 }

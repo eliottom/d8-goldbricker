@@ -1,37 +1,343 @@
-@import "tailwindcss";
-
-/* shadcn-style design tokens (dark, glassy) */
-@theme {
-  --color-bg: #0d0f14;
-  --color-surface: #161a22;
-  --color-raised: #1e232e;
-  --color-p1: #4c9dff;
-  --color-p2: #ff6b5e;
-  --color-gold: #ffcf5c;
-  --radius-xl: 16px;
-}
-
 :root {
-  color-scheme: dark;
+	--bg: #0d0f14;
+	--panel: #161a22;
+	--panel-2: #1f2530;
+	--ink: #e8edf5;
+	--muted: #8b97a8;
+	--p1: #4c9dff;
+	--p2: #ff6b5e;
+	--accent: #4c9dff;
+	--land: #20303a;
+	--water: #12507a;
+	--trap: #5a3a12;
+	--den: #4a2a5a;
+	color-scheme: dark;
 }
 
-html, body, #root {
-  height: 100%;
+* {
+	box-sizing: border-box;
 }
+
+html,
+body,
+#root {
+	margin: 0;
+	height: 100%;
+}
+
 body {
-  margin: 0;
-  background:
-    radial-gradient(1200px 600px at 15% -10%, rgba(76,157,255,.18), transparent 55%),
-    radial-gradient(1000px 600px at 100% 0%, rgba(255,107,94,.16), transparent 50%),
-    #0d0f14;
-  color: #f4f6fb;
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans TC", Roboto, Helvetica, Arial, sans-serif;
-  -webkit-font-smoothing: antialiased;
+	background: radial-gradient(1200px 800px at 50% -10%, #1a2130, var(--bg));
+	color: var(--ink);
+	font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", "Noto Sans CJK JP",
+		"Hiragino Sans", "Microsoft JhengHei", sans-serif;
 }
 
-.panel {
-  background: linear-gradient(180deg, rgba(255,255,255,.03), rgba(255,255,255,0)), #161a22;
-  border: 1px solid rgba(255,255,255,.10);
-  border-radius: 16px;
-  box-shadow: 0 1px 2px rgba(0,0,0,.4), 0 12px 40px rgba(0,0,0,.35);
+#root {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	padding: 16px;
+}
+
+.app {
+	width: 100%;
+	max-width: 980px;
+	margin: 0 auto;
+	transition: max-width 0.25s ease;
+}
+
+/* Modern widescreen shell, used in 3D mode. */
+.app.wide {
+	max-width: min(96vw, 1320px);
+}
+
+/* Centres the board (2D or 3D) within its column / the full width. */
+.stage {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+}
+
+.card {
+	background: var(--panel);
+	border: 1px solid #262d3a;
+	border-radius: 16px;
+	padding: 20px;
+	box-shadow: 0 20px 60px rgba(0, 0, 0, 0.45);
+}
+
+.title {
+	font-size: 28px;
+	font-weight: 800;
+	margin: 0 0 4px;
+}
+
+.subtitle {
+	color: var(--muted);
+	margin: 0 0 20px;
+}
+
+.row {
+	display: flex;
+	gap: 12px;
+	flex-wrap: wrap;
+	align-items: center;
+}
+
+.grow {
+	flex: 1 1 auto;
+}
+
+button {
+	appearance: none;
+	border: 1px solid #2c3543;
+	background: var(--panel-2);
+	color: var(--ink);
+	padding: 10px 16px;
+	border-radius: 10px;
+	font-size: 15px;
+	cursor: pointer;
+	transition: transform 0.05s ease, background 0.15s ease, border 0.15s ease;
+}
+
+button:hover {
+	border-color: var(--accent);
+}
+
+button:active {
+	transform: translateY(1px);
+}
+
+button.primary {
+	background: linear-gradient(180deg, #5aa6ff, #3b82f6);
+	border-color: transparent;
+	color: #061018;
+	font-weight: 700;
+}
+
+button.chip {
+	padding: 6px 12px;
+	border-radius: 999px;
+	font-size: 13px;
+}
+
+button.chip.active {
+	background: var(--accent);
+	color: #061018;
+	border-color: transparent;
+	font-weight: 700;
+}
+
+button:disabled {
+	opacity: 0.5;
+	cursor: not-allowed;
+}
+
+input,
+select {
+	background: var(--panel-2);
+	border: 1px solid #2c3543;
+	color: var(--ink);
+	padding: 10px 12px;
+	border-radius: 10px;
+	font-size: 15px;
+}
+
+label {
+	display: block;
+	font-size: 13px;
+	color: var(--muted);
+	margin-bottom: 6px;
+}
+
+.field {
+	margin-bottom: 14px;
+}
+
+.board-wrap {
+	display: flex;
+	justify-content: center;
+}
+
+.board {
+	display: grid;
+	grid-template-columns: repeat(7, 1fr);
+	gap: 3px;
+	background: #0b0d12;
+	padding: 8px;
+	border-radius: 12px;
+	width: min(92vw, 420px);
+}
+
+.cell {
+	position: relative;
+	aspect-ratio: 1 / 1;
+	border-radius: 8px;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	font-size: clamp(18px, 6vw, 30px);
+	cursor: pointer;
+	user-select: none;
+}
+
+.cell.land {
+	background: var(--land);
+}
+.cell.water {
+	background: var(--water);
+}
+.cell.trap {
+	background: var(--trap);
+}
+.cell.den {
+	background: var(--den);
+}
+
+.cell .glyph {
+	filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.6));
+}
+
+.cell .disc {
+	position: absolute;
+	inset: 12%;
+	border-radius: 50%;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+}
+
+.cell .disc.p1 {
+	background: rgba(76, 157, 255, 0.22);
+	border: 2px solid var(--p1);
+}
+.cell .disc.p2 {
+	background: rgba(255, 107, 94, 0.22);
+	border: 2px solid var(--p2);
+}
+
+.cell.selected {
+	outline: 3px solid #ffd166;
+	outline-offset: -3px;
+}
+
+.cell .dot {
+	position: absolute;
+	width: 26%;
+	height: 26%;
+	border-radius: 50%;
+	background: rgba(255, 209, 102, 0.8);
+}
+
+.cell .ring {
+	position: absolute;
+	inset: 8%;
+	border-radius: 50%;
+	border: 3px dashed rgba(255, 209, 102, 0.85);
+}
+
+.hud {
+	display: flex;
+	flex-direction: column;
+	gap: 12px;
+}
+
+.badge {
+	display: inline-flex;
+	align-items: center;
+	gap: 8px;
+	padding: 8px 12px;
+	border-radius: 10px;
+	background: var(--panel-2);
+	font-weight: 600;
+}
+
+.badge .swatch {
+	width: 12px;
+	height: 12px;
+	border-radius: 50%;
+}
+
+.log {
+	max-height: 160px;
+	overflow: auto;
+	font-size: 13px;
+	color: var(--muted);
+	background: #10141b;
+	border-radius: 10px;
+	padding: 10px;
+}
+
+.canvas3d {
+	width: 100%;
+	max-width: min(96vw, 1280px);
+	height: min(76vh, 760px);
+	border-radius: 12px;
+	overflow: hidden;
+	background: #0b0d12;
+	touch-action: none;
+}
+
+/* Keep the WebGL canvas locked to its container (never larger). */
+.canvas3d canvas {
+	display: block;
+	width: 100% !important;
+	height: 100% !important;
+}
+
+.grid-2 {
+	display: grid;
+	grid-template-columns: 1fr;
+	gap: 20px;
+}
+
+@media (min-width: 760px) {
+	.grid-2 {
+		grid-template-columns: auto 1fr;
+	}
+	/* 3D mode: single centred column so the board sits in the middle. */
+	.grid-2.stacked {
+		grid-template-columns: 1fr;
+	}
+}
+
+.grid-2.stacked {
+	grid-template-columns: 1fr;
+}
+
+.grid-2.stacked .hud {
+	width: 100%;
+	max-width: 720px;
+	margin: 0 auto;
+}
+
+.footer {
+	margin-top: 16px;
+	color: var(--muted);
+	font-size: 12px;
+	text-align: center;
+}
+
+/* Movement hint banner + pulsing highlight on movable pieces. */
+.hint-text {
+	font-size: 13px;
+	color: #36d399;
+	background: rgba(54, 211, 153, 0.1);
+	border: 1px solid rgba(54, 211, 153, 0.35);
+	border-radius: 10px;
+	padding: 8px 12px;
+}
+
+@keyframes hintPulse {
+	0%,
+	100% {
+		box-shadow: 0 0 0 0 rgba(54, 211, 153, 0.55);
+	}
+	50% {
+		box-shadow: 0 0 0 7px rgba(54, 211, 153, 0);
+	}
+}
+
+.cell .disc.hint {
+	animation: hintPulse 1.5s ease-out infinite;
 }

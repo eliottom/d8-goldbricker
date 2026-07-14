@@ -1,230 +1,312 @@
 import { useEffect, useRef } from "react"
-import type { CSSProperties } from "react"
 import * as THREE from "three"
+import {
+	COLS,
+	ROWS,
+	EMOJI_OF,
+	pieceAt,
+	terrainKind,
+	type GameState,
+} from "@cell-wars/shared"
+import type { Coord } from "./Board"
 
 interface Board3DProps {
-	grid: Uint8Array
-	width: number
-	height: number
-	interactive: boolean
-	onCell?: (index: number) => void
+	state: GameState
+	selected: Coord | null
+	legal: Coord[]
+	hints: Coord[]
+	flip: boolean
+	onCell: (col: number, row: number) => void
 }
 
-// World-space size of the board; cells are laid out inside [-BS/2, BS/2].
-const BS = 20
-const MAX_INSTANCES = 56 * 56
+const TERRAIN_COLOR: Record<string, number> = {
+	land: 0x20303a,
+	water: 0x12507a,
+	trap: 0x5a3a12,
+	den: 0x4a2a5a,
+}
 
-type ThreeCtx = {
+function tileX(col: number): number {
+	return col - (COLS - 1) / 2
+}
+function tileZ(row: number): number {
+	return row - (ROWS - 1) / 2
+}
+
+function emojiTexture(glyph: string): THREE.Texture {
+	const size = 128
+	const canvas = document.createElement("canvas")
+	canvas.width = size
+	canvas.height = size
+	const ctx = canvas.getContext("2d")!
+	ctx.clearRect(0, 0, size, size)
+	ctx.font = "96px system-ui, \"Apple Color Emoji\", \"Noto Color Emoji\", sans-serif"
+	ctx.textAlign = "center"
+	ctx.textBaseline = "middle"
+	ctx.fillText(glyph, size / 2, size / 2 + 6)
+	const tex = new THREE.Texture(canvas)
+	tex.needsUpdate = true
+	return tex
+}
+
+interface SceneRefs {
 	renderer: THREE.WebGLRenderer
 	scene: THREE.Scene
 	camera: THREE.PerspectiveCamera
-	inst1: THREE.InstancedMesh
-	inst2: THREE.InstancedMesh
-	plane: THREE.Mesh
-	grid?: THREE.GridHelper
-	gridDiv: number
-	dummy: THREE.Object3D
-	ray: THREE.Raycaster
-	target: THREE.Vector3
-	az: number
-	pol: number
-	dist: number
+	board: THREE.Group
+	pieces: THREE.Group
+	markers: THREE.Group
+	tiles: THREE.Mesh[]
+	raf: number
+	dispose: () => void
 }
 
-/** A Three.js 3D board that mirrors the 2D <Board>: live cells are colored cubes. */
-export function Board3D({ grid, width, height, interactive, onCell }: Board3DProps) {
-	const mountRef = useRef<HTMLDivElement>(null)
-	const ctxRef = useRef<ThreeCtx | null>(null)
-	// Keep the latest props reachable from imperative event handlers.
-	const latest = useRef({ grid, width, height, interactive, onCell })
-	latest.current = { grid, width, height, interactive, onCell }
+export default function Board3D({ state, selected, legal, hints, flip, onCell }: Board3DProps) {
+	const mountRef = useRef<HTMLDivElement | null>(null)
+	const refs = useRef<SceneRefs | null>(null)
+	const onCellRef = useRef(onCell)
+	onCellRef.current = onCell
 
-	// Build the Three.js scene once on mount.
+	// One-time scene setup.
 	useEffect(() => {
 		const mount = mountRef.current
 		if (!mount) return
 
+		const scene = new THREE.Scene()
+		scene.background = new THREE.Color(0x0b0d12)
+
+		const camera = new THREE.PerspectiveCamera(45, 1, 0.1, 100)
 		const renderer = new THREE.WebGLRenderer({ antialias: true })
-		renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2))
-		renderer.domElement.style.width = "100%"
-		renderer.domElement.style.height = "100%"
-		renderer.domElement.style.display = "block"
+		renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
 		mount.appendChild(renderer.domElement)
 
-		const scene = new THREE.Scene()
-		scene.background = new THREE.Color(0x0a0c10)
-		const camera = new THREE.PerspectiveCamera(45, 1, 0.1, 1000)
-
 		scene.add(new THREE.AmbientLight(0xffffff, 0.7))
-		const d1 = new THREE.DirectionalLight(0xffffff, 0.9)
-		d1.position.set(BS * 0.6, BS * 1.3, BS * 0.5)
-		scene.add(d1)
-		const d2 = new THREE.DirectionalLight(0x88aaff, 0.35)
-		d2.position.set(-BS * 0.6, BS * 0.7, -BS * 0.6)
-		scene.add(d2)
+		const dir = new THREE.DirectionalLight(0xffffff, 0.9)
+		dir.position.set(4, 10, 6)
+		scene.add(dir)
 
-		const plane = new THREE.Mesh(
-			new THREE.PlaneGeometry(BS, BS),
-			new THREE.MeshStandardMaterial({ color: 0x11151d, roughness: 0.95 }),
-		)
-		plane.rotation.x = -Math.PI / 2
-		scene.add(plane)
+		const board = new THREE.Group()
+		scene.add(board)
 
-		const box = new THREE.BoxGeometry(1, 1, 1)
-		const m1 = new THREE.MeshStandardMaterial({ color: 0x4c9dff, roughness: 0.4, metalness: 0.05, emissive: 0x0a2a5a, emissiveIntensity: 0.45 })
-		const m2 = new THREE.MeshStandardMaterial({ color: 0xff6b5e, roughness: 0.4, metalness: 0.05, emissive: 0x5a140f, emissiveIntensity: 0.45 })
-		const inst1 = new THREE.InstancedMesh(box, m1, MAX_INSTANCES)
-		const inst2 = new THREE.InstancedMesh(box, m2, MAX_INSTANCES)
-		inst1.count = 0
-		inst2.count = 0
-		scene.add(inst1, inst2)
-
-		const ctx: ThreeCtx = {
-			renderer, scene, camera, inst1, inst2, plane,
-			gridDiv: 0, dummy: new THREE.Object3D(), ray: new THREE.Raycaster(),
-			target: new THREE.Vector3(0, 0, 0), az: -0.6, pol: 0.95, dist: BS * 1.7,
-		}
-		ctxRef.current = ctx
-
-		function resize() {
-			const size = Math.max(1, mount.getBoundingClientRect().width)
-			renderer.setSize(size, size, false)
-			camera.aspect = 1
-			camera.updateProjectionMatrix()
-		}
-		function updateCamera() {
-			const t = ctx.target, sp = Math.sin(ctx.pol), cp = Math.cos(ctx.pol)
-			camera.position.set(t.x + ctx.dist * sp * Math.sin(ctx.az), t.y + ctx.dist * cp, t.z + ctx.dist * sp * Math.cos(ctx.az))
-			camera.lookAt(t)
+		const tiles: THREE.Mesh[] = []
+		const tileGeo = new THREE.BoxGeometry(0.92, 0.2, 0.92)
+		for (let r = 0; r < ROWS; r++) {
+			for (let c = 0; c < COLS; c++) {
+				const kind = terrainKind(c, r)
+				const mat = new THREE.MeshStandardMaterial({ color: TERRAIN_COLOR[kind] })
+				const mesh = new THREE.Mesh(tileGeo, mat)
+				mesh.position.set(tileX(c), 0, tileZ(r))
+				mesh.userData = { col: c, row: r }
+				board.add(mesh)
+				tiles.push(mesh)
+			}
 		}
 
-		let raf = 0
+		const pieces = new THREE.Group()
+		const markers = new THREE.Group()
+		board.add(pieces)
+		board.add(markers)
+
+		// Manual orbit (drag to rotate around the board centre).
+		// The board group is rotated so its long (9-tile) axis runs left-right,
+		// which fills a widescreen frame; CENTER/HALF describe the world-space
+		// axis-aligned bounding box AFTER that rotation.
+		const CENTER = new THREE.Vector3(0, 0.4, 0)
+		const HALF = new THREE.Vector3(ROWS / 2 + 0.5, 0.95, COLS / 2 + 0.5)
+		let fitRadius = 15 // recomputed from fov + aspect + orbit angle
+		let userZoom = 1 // 1 = auto-fit to fill the frame; wheel nudges it
+		let radius = fitRadius
+		let theta = 0
+		let phi = 0.82
 		let dragging = false
-		let moved = 0
 		let lastX = 0
 		let lastY = 0
 
-		function animate() {
-			raf = requestAnimationFrame(animate)
-			if (!dragging && !latest.current.interactive) ctx.az += 0.0016
-			updateCamera()
-			renderer.render(scene, camera)
+		// Smallest orbit radius so every corner of the board box stays inside the
+		// frustum, solved per-axis: R >= corner\u00b7dir + |corner\u00b7axis| / tan(fov/2).
+		// Because it uses BOTH the horizontal and vertical FOV, the board fills the
+		// width on landscape screens instead of only the height.
+		function computeFit(): number {
+			const vFov = (camera.fov * Math.PI) / 180
+			const tanV = Math.tan(vFov / 2)
+			const tanH = tanV * camera.aspect
+			const dir = new THREE.Vector3(
+				Math.sin(phi) * Math.sin(theta),
+				Math.cos(phi),
+				Math.sin(phi) * Math.cos(theta),
+			).normalize()
+			const right = new THREE.Vector3().crossVectors(new THREE.Vector3(0, 1, 0), dir)
+			if (right.lengthSq() < 1e-6) right.set(1, 0, 0)
+			right.normalize()
+			const camUp = new THREE.Vector3().crossVectors(dir, right).normalize()
+			let need = 4
+			for (let sx = -1; sx <= 1; sx += 2)
+				for (let sy = -1; sy <= 1; sy += 2)
+					for (let sz = -1; sz <= 1; sz += 2) {
+						const rel = new THREE.Vector3(HALF.x * sx, HALF.y * sy, HALF.z * sz)
+						const along = rel.dot(dir)
+						const a = Math.abs(rel.dot(right))
+						const b = Math.abs(rel.dot(camUp))
+						need = Math.max(need, along + a / tanH, along + b / tanV)
+					}
+			return need * 1.05
 		}
 
-		function onDown(e: PointerEvent) {
+		function updateCamera() {
+			fitRadius = computeFit()
+			radius = fitRadius * userZoom
+			const x = radius * Math.sin(phi) * Math.sin(theta)
+			const y = radius * Math.cos(phi)
+			const z = radius * Math.sin(phi) * Math.cos(theta)
+			camera.position.set(CENTER.x + x, CENTER.y + y, CENTER.z + z)
+			camera.lookAt(CENTER)
+		}
+
+		const raycaster = new THREE.Raycaster()
+		const pointer = new THREE.Vector2()
+		let downX = 0
+		let downY = 0
+
+		function onPointerDown(e: PointerEvent) {
 			dragging = true
-			moved = 0
 			lastX = e.clientX
 			lastY = e.clientY
-			try { renderer.domElement.setPointerCapture(e.pointerId) } catch { /* noop */ }
+			downX = e.clientX
+			downY = e.clientY
 		}
-		function onMove(e: PointerEvent) {
+		function onPointerMove(e: PointerEvent) {
 			if (!dragging) return
-			const dx = e.clientX - lastX, dy = e.clientY - lastY
+			theta -= (e.clientX - lastX) * 0.01
+			phi = Math.min(1.4, Math.max(0.3, phi - (e.clientY - lastY) * 0.01))
 			lastX = e.clientX
 			lastY = e.clientY
-			moved += Math.abs(dx) + Math.abs(dy)
-			ctx.az -= dx * 0.008
-			ctx.pol = Math.max(0.2, Math.min(1.45, ctx.pol - dy * 0.006))
+			updateCamera()
 		}
-		function onUp(e: PointerEvent) {
+		function onPointerUp(e: PointerEvent) {
 			dragging = false
-			const st = latest.current
-			if (moved < 6 && st.interactive && st.onCell) {
-				const rect = mount.getBoundingClientRect()
-				const nx = ((e.clientX - rect.left) / rect.width) * 2 - 1
-				const ny = -(((e.clientY - rect.top) / rect.height) * 2 - 1)
-				ctx.ray.setFromCamera(new THREE.Vector2(nx, ny), camera)
-				const hit = ctx.ray.intersectObject(plane, false)
-				if (hit.length) {
-					const cell = BS / st.width
-					const x = Math.floor((hit[0].point.x + BS / 2) / cell)
-					const y = Math.floor((hit[0].point.z + BS / 2) / cell)
-					if (x >= 0 && y >= 0 && x < st.width && y < st.height) st.onCell(y * st.width + x)
-				}
+			const moved = Math.abs(e.clientX - downX) + Math.abs(e.clientY - downY)
+			if (moved > 6) return // it was a drag, not a click
+			const rect = renderer.domElement.getBoundingClientRect()
+			pointer.x = ((e.clientX - rect.left) / rect.width) * 2 - 1
+			pointer.y = -((e.clientY - rect.top) / rect.height) * 2 + 1
+			raycaster.setFromCamera(pointer, camera)
+			const hits = raycaster.intersectObjects(tiles, false)
+			if (hits.length > 0) {
+				const ud = hits[0].object.userData as { col: number; row: number }
+				onCellRef.current(ud.col, ud.row)
 			}
 		}
 		function onWheel(e: WheelEvent) {
 			e.preventDefault()
-			ctx.dist = Math.max(BS * 0.7, Math.min(BS * 3.2, ctx.dist * (1 + (e.deltaY > 0 ? 0.08 : -0.08))))
+			userZoom = Math.min(1.6, Math.max(0.55, userZoom + e.deltaY * 0.0015))
+			updateCamera()
 		}
 
 		const el = renderer.domElement
-		el.addEventListener("pointerdown", onDown)
-		el.addEventListener("pointermove", onMove)
-		el.addEventListener("pointerup", onUp)
+		el.addEventListener("pointerdown", onPointerDown)
+		window.addEventListener("pointermove", onPointerMove)
+		window.addEventListener("pointerup", onPointerUp)
 		el.addEventListener("wheel", onWheel, { passive: false })
-		window.addEventListener("resize", resize)
 
+		function resize() {
+			const w = mount.clientWidth || 400
+			const h = mount.clientHeight || 460
+			// updateStyle=true (default) so the <canvas> CSS size matches the
+			// container; passing false left it at device-pixel size and overflowed.
+			renderer.setSize(w, h)
+			camera.aspect = w / h
+			camera.updateProjectionMatrix()
+			updateCamera()
+		}
+		const ro = new ResizeObserver(resize)
+		ro.observe(mount)
 		resize()
 		updateCamera()
+
+		let raf = 0
+		function animate() {
+			raf = requestAnimationFrame(animate)
+			renderer.render(scene, camera)
+		}
 		animate()
 
-		return () => {
+		const dispose = () => {
 			cancelAnimationFrame(raf)
-			window.removeEventListener("resize", resize)
-			el.removeEventListener("pointerdown", onDown)
-			el.removeEventListener("pointermove", onMove)
-			el.removeEventListener("pointerup", onUp)
+			ro.disconnect()
+			el.removeEventListener("pointerdown", onPointerDown)
+			window.removeEventListener("pointermove", onPointerMove)
+			window.removeEventListener("pointerup", onPointerUp)
 			el.removeEventListener("wheel", onWheel)
-			if (ctx.grid) {
-				ctx.grid.geometry.dispose()
-				;(ctx.grid.material as THREE.Material).dispose()
-			}
-			box.dispose()
-			m1.dispose()
-			m2.dispose()
 			renderer.dispose()
-			if (mount.contains(el)) mount.removeChild(el)
-			ctxRef.current = null
+			if (el.parentNode) el.parentNode.removeChild(el)
 		}
+
+		refs.current = { renderer, scene, camera, board, pieces, markers, tiles, raf, dispose }
+		return dispose
 	}, [])
 
-	// Update the instanced cubes whenever the grid changes.
+	// Rebuild pieces + markers whenever the position changes.
 	useEffect(() => {
-		const ctx = ctxRef.current
-		if (!ctx) return
-		if (ctx.gridDiv !== width) {
-			if (ctx.grid) {
-				ctx.scene.remove(ctx.grid)
-				ctx.grid.geometry.dispose()
-				;(ctx.grid.material as THREE.Material).dispose()
-			}
-			const gh = new THREE.GridHelper(BS, width, 0x33405a, 0x1c2430)
-			gh.position.y = 0.02
-			ctx.scene.add(gh)
-			ctx.grid = gh
-			ctx.gridDiv = width
-		}
-		const cell = BS / width
-		const s = cell * 0.86
-		const hgt = cell * 0.9
-		let c1 = 0
-		let c2 = 0
-		for (let y = 0; y < height; y++) {
-			for (let x = 0; x < width; x++) {
-				const v = grid[y * width + x]
-				if (!v) continue
-				ctx.dummy.position.set(-BS / 2 + (x + 0.5) * cell, hgt / 2, -BS / 2 + (y + 0.5) * cell)
-				ctx.dummy.scale.set(s, hgt, s)
-				ctx.dummy.rotation.set(0, 0, 0)
-				ctx.dummy.updateMatrix()
-				if (v === 1) ctx.inst1.setMatrixAt(c1++, ctx.dummy.matrix)
-				else ctx.inst2.setMatrixAt(c2++, ctx.dummy.matrix)
-			}
-		}
-		ctx.inst1.count = c1
-		ctx.inst2.count = c2
-		ctx.inst1.instanceMatrix.needsUpdate = true
-		ctx.inst2.instanceMatrix.needsUpdate = true
-	}, [grid, width, height])
+		const r = refs.current
+		if (!r) return
+		r.board.rotation.y = Math.PI / 2 + (flip ? Math.PI : 0)
 
-	const boxStyle: CSSProperties = { cursor: interactive ? "crosshair" : "grab" }
-	return (
-		<div
-			ref={mountRef}
-			className="w-full max-w-[600px] aspect-square rounded-xl border border-white/10 bg-[#0a0c10] touch-none overflow-hidden"
-			style={boxStyle}
-		/>
-	)
+		while (r.pieces.children.length) r.pieces.remove(r.pieces.children[0])
+		while (r.markers.children.length) r.markers.remove(r.markers.children[0])
+
+		const bodyGeo = new THREE.CylinderGeometry(0.34, 0.38, 0.5, 24)
+		for (const p of state.pieces) {
+			if (!p.alive) continue
+			const color = p.owner === 1 ? 0x4c9dff : 0xff6b5e
+			const body = new THREE.Mesh(
+				bodyGeo,
+				new THREE.MeshStandardMaterial({ color }),
+			)
+			body.position.set(tileX(p.col), 0.35, tileZ(p.row))
+			r.pieces.add(body)
+
+			const sprite = new THREE.Sprite(
+				new THREE.SpriteMaterial({ map: emojiTexture(EMOJI_OF[p.animal]), transparent: true }),
+			)
+			sprite.position.set(tileX(p.col), 0.85, tileZ(p.row))
+			sprite.scale.set(0.7, 0.7, 0.7)
+			r.pieces.add(sprite)
+		}
+
+		const ringGeo = new THREE.TorusGeometry(0.42, 0.05, 8, 24)
+		if (selected) {
+			const sel = new THREE.Mesh(
+				ringGeo,
+				new THREE.MeshStandardMaterial({ color: 0xffd166 }),
+			)
+			sel.rotation.x = Math.PI / 2
+			sel.position.set(tileX(selected.col), 0.16, tileZ(selected.row))
+			r.markers.add(sel)
+		}
+		const dotGeo = new THREE.SphereGeometry(0.12, 12, 12)
+		for (const d of legal) {
+			const dot = new THREE.Mesh(
+				dotGeo,
+				new THREE.MeshStandardMaterial({ color: 0xffd166 }),
+			)
+			dot.position.set(tileX(d.col), 0.22, tileZ(d.row))
+			r.markers.add(dot)
+		}
+		// Movement hints: green rings under own pieces that can move (shown only
+		// when nothing is selected \u2014 see GameScreen).
+		const hintGeo = new THREE.TorusGeometry(0.46, 0.035, 8, 24)
+		for (const h of hints) {
+			const ring = new THREE.Mesh(
+				hintGeo,
+				new THREE.MeshStandardMaterial({ color: 0x36d399, emissive: 0x0c3b2a }),
+			)
+			ring.rotation.x = Math.PI / 2
+			ring.position.set(tileX(h.col), 0.14, tileZ(h.row))
+			r.markers.add(ring)
+		}
+		// touch pieceAt/terrainKind so tree-shaking keeps consistent imports
+		void pieceAt
+	}, [state, selected, legal, flip, hints])
+
+	return <div className="canvas3d" ref={mountRef} />
 }

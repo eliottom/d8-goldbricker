@@ -1,0 +1,376 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+<title>Jungle Clash — standalone</title>
+<style>
+  :root{--bg:#0d0f14;--panel:#161a22;--ink:#e8edf5;--muted:#8b97a8;--p1:#4c9dff;--p2:#ff6b5e;
+    --land:#20303a;--water:#12507a;--trap:#5a3a12;--den:#4a2a5a;--accent:#4c9dff;color-scheme:dark;}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);font-family:system-ui,-apple-system,"Segoe UI",Roboto,"Noto Sans CJK JP","Microsoft JhengHei",sans-serif;
+    min-height:100vh;display:flex;align-items:center;justify-content:center;padding:16px}
+  .wrap{width:100%;max-width:520px}
+  h1{font-size:24px;margin:0 0 4px}
+  p.sub{color:var(--muted);margin:0 0 16px}
+  .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:12px}
+  button,select,input{background:#1f2530;color:var(--ink);border:1px solid #2c3543;border-radius:10px;padding:8px 12px;font-size:14px;cursor:pointer}
+  button.active{background:var(--accent);color:#061018;border-color:transparent;font-weight:700}
+  #board{display:grid;grid-template-columns:repeat(7,1fr);gap:3px;background:#0b0d12;padding:8px;border-radius:12px}
+  .cell{position:relative;aspect-ratio:1/1;border-radius:8px;display:flex;align-items:center;justify-content:center;
+    font-size:clamp(16px,6vw,28px);cursor:pointer;user-select:none}
+  .land{background:var(--land)}.water{background:var(--water)}.trap{background:var(--trap)}.den{background:var(--den)}
+  .disc{position:absolute;inset:12%;border-radius:50%;display:flex;align-items:center;justify-content:center}
+  .p1{background:rgba(76,157,255,.22);border:2px solid var(--p1)}
+  .p2{background:rgba(255,107,94,.22);border:2px solid var(--p2)}
+  .sel{outline:3px solid #ffd166;outline-offset:-3px}
+  .dot{position:absolute;width:26%;height:26%;border-radius:50%;background:rgba(255,209,102,.85)}
+  .ring{position:absolute;inset:8%;border-radius:50%;border:3px dashed rgba(255,209,102,.85)}
+  #status{margin:12px 0;font-weight:600}
+  .muted{color:var(--muted);font-size:12px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>🐯 <span data-i="title">Jungle Clash</span></h1>
+  <p class="sub" data-i="sub">Animal chess of ranks, rivers and traps.</p>
+  <div class="row">
+    <button id="m-local" class="active" data-i="local">Local 2P</button>
+    <button id="m-ai" data-i="ai">Vs AI</button>
+    <button id="m-online" data-i="online">Online</button>
+    <select id="lang">
+      <option value="en">English</option>
+      <option value="zh-TW">繁體中文</option>
+      <option value="zh-CN">简体中文</option>
+      <option value="ja">日本語</option>
+    </select>
+  </div>
+  <div class="row" id="online-row" style="display:none">
+    <input id="room" placeholder="room code" />
+    <input id="name" placeholder="name" />
+    <button id="join" data-i="join">Join</button>
+  </div>
+  <div id="status">—</div>
+  <div id="board"></div>
+  <div class="row" style="margin-top:12px">
+    <button id="reset" data-i="reset">Reset / Rematch</button>
+  </div>
+  <p class="muted">Rank: 🐘 8 &gt; 🦁 7 &gt; 🐯 6 &gt; 🐆 5 &gt; 🐺 4 &gt; 🐕 3 &gt; 🐱 2 &gt; 🐭 1. 🐭 beats 🐘. Reach the enemy den to win.</p>
+</div>
+<script>
+"use strict";
+(function(){
+  var COLS=7, ROWS=9;
+  var RANK={elephant:8,lion:7,tiger:6,leopard:5,wolf:4,dog:3,cat:2,rat:1};
+  var EMOJI={elephant:"\uD83D\uDC18",lion:"\uD83E\uDD81",tiger:"\uD83D\uDC2F",leopard:"\uD83D\uDC06",wolf:"\uD83D\uDC3A",dog:"\uD83D\uDC15",cat:"\uD83D\uDC31",rat:"\uD83D\uDC2D"};
+  var LAYOUT=[["lion",0,8],["tiger",6,8],["dog",1,7],["cat",5,7],["rat",0,6],["leopard",2,6],["wolf",4,6],["elephant",6,6]];
+  var DIRS=[[0,1],[0,-1],[1,0],[-1,0]];
+
+  function inB(c,r){return c>=0&&c<COLS&&r>=0&&r<ROWS;}
+  function isWater(c,r){return (c===1||c===2||c===4||c===5)&&(r===3||r===4||r===5);}
+  function denOwner(c,r){if(c===3&&r===8)return 1;if(c===3&&r===0)return 2;return 0;}
+  function trapOwner(c,r){
+    if((c===2&&r===8)||(c===4&&r===8)||(c===3&&r===7))return 1;
+    if((c===2&&r===0)||(c===4&&r===0)||(c===3&&r===1))return 2;
+    return 0;
+  }
+  function terrain(c,r){if(denOwner(c,r))return"den";if(trapOwner(c,r))return"trap";if(isWater(c,r))return"water";return"land";}
+
+  function initialPieces(){
+    var out=[];
+    for(var i=0;i<LAYOUT.length;i++){
+      var a=LAYOUT[i][0], c=LAYOUT[i][1], r=LAYOUT[i][2];
+      out.push({id:"1-"+a,owner:1,animal:a,rank:RANK[a],col:c,row:r,alive:true});
+      out.push({id:"2-"+a,owner:2,animal:a,rank:RANK[a],col:COLS-1-c,row:ROWS-1-r,alive:true});
+    }
+    return out;
+  }
+  function initialState(){return {pieces:initialPieces(),turn:1,winner:0,moveCount:0};}
+  function cloneState(s){
+    return {pieces:s.pieces.map(function(p){return Object.assign({},p);}),turn:s.turn,winner:s.winner,moveCount:s.moveCount};
+  }
+  function pieceAt(ps,c,r){for(var i=0;i<ps.length;i++){var p=ps[i];if(p.alive&&p.col===c&&p.row===r)return p;}return null;}
+  function pieceById(ps,id){for(var i=0;i<ps.length;i++){if(ps[i].id===id)return ps[i];}return null;}
+  function effRank(p){var o=trapOwner(p.col,p.row);if(o&&o!==p.owner)return 0;return p.rank;}
+  function canCapture(a,d){
+    if(a.owner===d.owner)return false;
+    var aw=isWater(a.col,a.row), dw=isWater(d.col,d.row);
+    if(aw!==dw)return false;
+    if(aw&&dw)return true;
+    var de=effRank(d);
+    if(de===0)return true;
+    if(a.animal==="rat"&&d.animal==="elephant")return true;
+    if(a.animal==="elephant"&&d.animal==="rat")return false;
+    return a.rank>=de;
+  }
+  function canLand(p,ps,c,r){
+    if(!inB(c,r))return false;
+    if(denOwner(c,r)===p.owner)return false;
+    var occ=pieceAt(ps,c,r);
+    if(!occ)return true;
+    if(occ.owner===p.owner)return false;
+    return canCapture(p,occ);
+  }
+  function legalDests(s,p){
+    if(!p.alive)return [];
+    var ps=s.pieces, out=[], jump=(p.animal==="lion"||p.animal==="tiger");
+    for(var i=0;i<DIRS.length;i++){
+      var dc=DIRS[i][0], dr=DIRS[i][1], nc=p.col+dc, nr=p.row+dr;
+      if(!inB(nc,nr))continue;
+      if(isWater(nc,nr)){
+        if(p.animal==="rat"){ if(canLand(p,ps,nc,nr))out.push({col:nc,row:nr}); }
+        else if(jump){
+          var c=nc,r=nr,blocked=false;
+          while(inB(c,r)&&isWater(c,r)){ if(pieceAt(ps,c,r)){blocked=true;break;} c+=dc; r+=dr; }
+          if(blocked)continue;
+          if(canLand(p,ps,c,r))out.push({col:c,row:r});
+        }
+        continue;
+      }
+      if(canLand(p,ps,nc,nr))out.push({col:nc,row:nr});
+    }
+    return out;
+  }
+  function allMoves(s,player){
+    var mv=[];
+    for(var i=0;i<s.pieces.length;i++){
+      var p=s.pieces[i];
+      if(!p.alive||p.owner!==player)continue;
+      var d=legalDests(s,p);
+      for(var j=0;j<d.length;j++)mv.push({pieceId:p.id,toCol:d[j].col,toRow:d[j].row});
+    }
+    return mv;
+  }
+  function hasAnyMove(s,player){
+    for(var i=0;i<s.pieces.length;i++){var p=s.pieces[i];if(p.alive&&p.owner===player&&legalDests(s,p).length>0)return true;}
+    return false;
+  }
+  function computeWinner(s){
+    var p1=0,p2=0;
+    for(var i=0;i<s.pieces.length;i++){
+      var p=s.pieces[i];if(!p.alive)continue;
+      if(p.owner===1)p1++;else p2++;
+      var den=denOwner(p.col,p.row);
+      if(den&&den!==p.owner)return p.owner;
+    }
+    if(p2===0)return 1;
+    if(p1===0)return 2;
+    return 0;
+  }
+  function applyMove(s,player,pieceId,toCol,toRow){
+    if(s.winner)return {ok:false,error:"game_over",state:s};
+    if(s.turn!==player)return {ok:false,error:"not_your_turn",state:s};
+    var piece=pieceById(s.pieces,pieceId);
+    if(!piece||!piece.alive||piece.owner!==player)return {ok:false,error:"bad_piece",state:s};
+    var legal=legalDests(s,piece).some(function(d){return d.col===toCol&&d.row===toRow;});
+    if(!legal)return {ok:false,error:"illegal_move",state:s};
+    var next=cloneState(s), mover=pieceById(next.pieces,pieceId), cap=pieceAt(next.pieces,toCol,toRow);
+    if(cap)cap.alive=false;
+    mover.col=toCol; mover.row=toRow; next.moveCount++;
+    next.winner=computeWinner(next);
+    next.turn=(player===1)?2:1;
+    if(!next.winner&&!hasAnyMove(next,next.turn))next.winner=player;
+    return {ok:true,state:next};
+  }
+
+  // Simple AI: 1-ply material + advance heuristic.
+  function enemyDen(pl){return pl===1?{col:3,row:0}:{col:3,row:8};}
+  function evalState(s,fp){
+    var w=computeWinner(s);
+    if(w===fp)return 1e6; if(w&&w!==fp)return -1e6;
+    var score=0;
+    for(var i=0;i<s.pieces.length;i++){
+      var p=s.pieces[i];if(!p.alive)continue;
+      var den=enemyDen(p.owner);
+      var dist=Math.abs(p.col-den.col)+Math.abs(p.row-den.row);
+      var val=100+effRank(p)*40+(COLS+ROWS-dist)*2;
+      score+=(p.owner===fp)?val:-val;
+    }
+    return score;
+  }
+  function aiMove(s,player){
+    var moves=allMoves(s,player);
+    if(!moves.length)return null;
+    var best=null,bestScore=-Infinity;
+    for(var i=0;i<moves.length;i++){
+      var res=applyMove(s,player,moves[i].pieceId,moves[i].toCol,moves[i].toRow);
+      if(!res.ok)continue;
+      var sc=evalState(res.state,player)+Math.random();
+      if(sc>bestScore){bestScore=sc;best=moves[i];}
+    }
+    return best;
+  }
+
+  // ---- i18n ----
+  var I18N={
+    en:{title:"Jungle Clash",sub:"Animal chess of ranks, rivers and traps.",local:"Local 2P",ai:"Vs AI",online:"Online",join:"Join",reset:"Reset / Rematch",
+      you:"Your turn",opp:"Opponent's turn",p1:"Blue to move",p2:"Red to move",win1:"Blue wins!",win2:"Red wins!",youwin:"You win!",youlose:"You lose.",wait:"Waiting for opponent\u2026",conn:"Connecting\u2026"},
+    "zh-TW":{title:"\u9B25\u7378\u68CB",sub:"\u6BD4\u5927\u5C0F\u3001\u904E\u6CB3\u3001\u9663\u9631\u7684\u52D5\u7269\u68CB\u3002",local:"\u672C\u5730\u96D9\u4EBA",ai:"\u5C0D\u6230 AI",online:"\u7DDA\u4E0A",join:"\u52A0\u5165",reset:"\u91CD\u65B0\u958B\u59CB",
+      you:"\u8F2A\u5230\u4F60",opp:"\u8F2A\u5230\u5C0D\u624B",p1:"\u85CD\u65B9\u884C\u52D5",p2:"\u7D05\u65B9\u884C\u52D5",win1:"\u85CD\u65B9\u7372\u52DD\uFF01",win2:"\u7D05\u65B9\u7372\u52DD\uFF01",youwin:"\u4F60\u8D0F\u4E86\uFF01",youlose:"\u4F60\u8F38\u4E86\u3002",wait:"\u7B49\u5F85\u5C0D\u624B\u2026",conn:"\u9023\u7DDA\u4E2D\u2026"},
+    "zh-CN":{title:"\u6597\u517D\u68CB",sub:"\u6BD4\u5927\u5C0F\u3001\u8FC7\u6CB3\u3001\u9635\u9631\u7684\u52A8\u7269\u68CB\u3002",local:"\u672C\u5730\u53CC\u4EBA",ai:"\u5BF9\u6218 AI",online:"\u5728\u7EBF",join:"\u52A0\u5165",reset:"\u91CD\u65B0\u5F00\u59CB",
+      you:"\u8F6E\u5230\u4F60",opp:"\u8F6E\u5230\u5BF9\u624B",p1:"\u84DD\u65B9\u884C\u52A8",p2:"\u7EA2\u65B9\u884C\u52A8",win1:"\u84DD\u65B9\u83B7\u80DC\uFF01",win2:"\u7EA2\u65B9\u83B7\u80DC\uFF01",youwin:"\u4F60\u8D62\u4E86\uFF01",youlose:"\u4F60\u8F93\u4E86\u3002",wait:"\u7B49\u5F85\u5BF9\u624B\u2026",conn:"\u8FDE\u63A5\u4E2D\u2026"},
+    ja:{title:"\u30B8\u30E3\u30F3\u30B0\u30EB\u30C1\u30A7\u30B9",sub:"\u5F37\u3055\u30FB\u5DDD\u30FB\u7F60\u306E\u52D5\u7269\u30C1\u30A7\u30B9\u3002",local:"\u30ED\u30FC\u30AB\u30EB2\u4EBA",ai:"AI\u5BFE\u6226",online:"\u30AA\u30F3\u30E9\u30A4\u30F3",join:"\u53C2\u52A0",reset:"\u30EA\u30BB\u30C3\u30C8",
+      you:"\u3042\u306A\u305F\u306E\u756A",opp:"\u76F8\u624B\u306E\u756A",p1:"\u9752\u306E\u756A",p2:"\u8D64\u306E\u756A",win1:"\u9752\u306E\u52DD\u3061\uFF01",win2:"\u8D64\u306E\u52DD\u3061\uFF01",youwin:"\u3042\u306A\u305F\u306E\u52DD\u3061\uFF01",youlose:"\u3042\u306A\u305F\u306E\u8CA0\u3051\u3002",wait:"\u5BFE\u6226\u76F8\u624B\u3092\u5F85\u3063\u3066\u3044\u307E\u3059\u2026",conn:"\u63A5\u7D9A\u4E2D\u2026"}
+  };
+  function detectLang(){
+    var n=(navigator.language||"en").toLowerCase();
+    if(n.indexOf("ja")===0)return "ja";
+    if(n.indexOf("zh")===0)return (n.indexOf("cn")>=0||n.indexOf("hans")>=0)?"zh-CN":"zh-TW";
+    return "en";
+  }
+  var lang=detectLang();
+  function T(k){return (I18N[lang]&&I18N[lang][k])||I18N.en[k]||k;}
+  function applyI18n(){
+    var nodes=document.querySelectorAll("[data-i]");
+    for(var i=0;i<nodes.length;i++){nodes[i].textContent=T(nodes[i].getAttribute("data-i"));}
+    document.getElementById("lang").value=lang;
+    render();
+  }
+
+  // ---- UI state ----
+  var mode="local", state=initialState(), selected=null, ws=null, mySlot=null, phase="lobby", peer=false;
+  var boardEl=document.getElementById("board"), statusEl=document.getElementById("status");
+
+  function flip(){return mode==="online"&&mySlot===2;}
+
+  function setStatus(){
+    var s="";
+    if(state.winner){
+      if(mode==="online"&&mySlot)s=(state.winner===mySlot)?T("youwin"):T("youlose");
+      else if(mode==="ai")s=(state.winner===1)?T("youwin"):T("youlose");
+      else s=(state.winner===1)?T("win1"):T("win2");
+    }else if(mode==="online"){
+      if(!ws||ws.readyState!==1)s=T("conn");
+      else if(phase==="lobby"||!peer)s=T("wait");
+      else s=(mySlot===state.turn)?T("you"):T("opp");
+    }else if(mode==="ai"){
+      s=(state.turn===1)?T("you"):T("opp");
+    }else{
+      s=(state.turn===1)?T("p1"):T("p2");
+    }
+    statusEl.textContent=s;
+  }
+
+  function canControl(){
+    if(state.winner)return false;
+    if(mode==="online")return phase==="play"&&mySlot===state.turn;
+    if(mode==="ai")return state.turn===1;
+    return true;
+  }
+
+  function render(){
+    setStatus();
+    boardEl.innerHTML="";
+    var legal=selected?legalDests(state,pieceAt(state.pieces,selected.col,selected.row)||{alive:false}):[];
+    var legalSet={};
+    for(var i=0;i<legal.length;i++)legalSet[legal[i].col+","+legal[i].row]=true;
+    for(var dr=0;dr<ROWS;dr++){
+      for(var dc=0;dc<COLS;dc++){
+        var col=flip()?COLS-1-dc:dc, row=flip()?ROWS-1-dr:dr;
+        var kind=terrain(col,row), p=pieceAt(state.pieces,col,row);
+        var cell=document.createElement("div");
+        cell.className="cell "+kind+((selected&&selected.col===col&&selected.row===row)?" sel":"");
+        (function(cc,rr){cell.addEventListener("click",function(){onCell(cc,rr);});})(col,row);
+        if(p){
+          var disc=document.createElement("div");
+          disc.className="disc "+(p.owner===1?"p1":"p2");
+          disc.textContent=EMOJI[p.animal];
+          cell.appendChild(disc);
+        }else if(kind==="den"){cell.textContent="\u2302";}
+        else if(kind==="trap"){cell.textContent="\u2716";}
+        if(legalSet[col+","+row]){
+          var m=document.createElement("div");
+          m.className=p?"ring":"dot";
+          cell.appendChild(m);
+        }
+        boardEl.appendChild(cell);
+      }
+    }
+  }
+
+  function doMove(pieceId,toCol,toRow){
+    if(mode==="online"){ if(ws&&ws.readyState===1)ws.send(JSON.stringify({t:"move",pieceId:pieceId,toCol:toCol,toRow:toRow})); return; }
+    var res=applyMove(state,state.turn,pieceId,toCol,toRow);
+    if(res.ok){state=res.state;selected=null;render();maybeAI();}
+  }
+  function maybeAI(){
+    if(mode!=="ai"||state.winner||state.turn!==2)return;
+    setTimeout(function(){
+      var mv=aiMove(state,2);
+      if(mv){var res=applyMove(state,2,mv.pieceId,mv.toCol,mv.toRow);if(res.ok)state=res.state;}
+      render();
+    },350);
+  }
+  function onCell(col,row){
+    if(!canControl())return;
+    var target=pieceAt(state.pieces,col,row);
+    if(selected){
+      var moving=pieceAt(state.pieces,selected.col,selected.row);
+      var dests=moving?legalDests(state,moving):[];
+      var ok=dests.some(function(d){return d.col===col&&d.row===row;});
+      if(moving&&ok){doMove(moving.id,col,row);return;}
+    }
+    if(target&&target.owner===state.turn){selected={col:col,row:row};}
+    else{selected=null;}
+    render();
+  }
+
+  // ---- online ----
+  function wsUrl(){
+    var loc=window.location;
+    var proto=loc.protocol==="https:"?"wss:":"ws:";
+    if(loc.hostname.indexOf(".app.github.dev")>=0)
+      return proto+"//"+loc.hostname.replace(/-\d+\./,"-8787.")+"/ws";
+    if(loc.port&&loc.port!=="8787")return proto+"//"+loc.hostname+":8787/ws";
+    return proto+"//"+loc.host+"/ws";
+  }
+  function joinRoom(){
+    var room=document.getElementById("room").value.trim();
+    var name=document.getElementById("name").value.trim()||"Player";
+    if(!room)return;
+    if(ws)ws.close();
+    ws=new WebSocket(wsUrl());
+    phase="lobby"; peer=false; mySlot=null; setStatus();
+    ws.onopen=function(){ws.send(JSON.stringify({t:"join",room:room,name:name}));};
+    ws.onclose=function(){setStatus();};
+    ws.onmessage=function(ev){
+      var m; try{m=JSON.parse(ev.data);}catch(e){return;}
+      if(m.t==="joined")mySlot=m.slot;
+      else if(m.t==="peer")peer=m.connected;
+      else if(m.t==="phase")phase=m.phase;
+      else if(m.t==="state"){state={pieces:m.pieces,turn:m.turn,winner:m.winner,moveCount:m.moveCount};selected=null;}
+      else if(m.t==="error")statusEl.textContent=m.code||m.message;
+      render();
+    };
+  }
+
+  function setMode(m){
+    mode=m;
+    document.getElementById("m-local").classList.toggle("active",m==="local");
+    document.getElementById("m-ai").classList.toggle("active",m==="ai");
+    document.getElementById("m-online").classList.toggle("active",m==="online");
+    document.getElementById("online-row").style.display=(m==="online")?"flex":"none";
+    if(m!=="online"&&ws){ws.close();ws=null;}
+    state=initialState(); selected=null; mySlot=null; phase="lobby"; peer=false;
+    render();
+  }
+
+  document.getElementById("m-local").addEventListener("click",function(){setMode("local");});
+  document.getElementById("m-ai").addEventListener("click",function(){setMode("ai");});
+  document.getElementById("m-online").addEventListener("click",function(){setMode("online");});
+  document.getElementById("join").addEventListener("click",joinRoom);
+  document.getElementById("reset").addEventListener("click",function(){
+    if(mode==="online"){if(ws&&ws.readyState===1)ws.send(JSON.stringify({t:"rematch"}));}
+    else{state=initialState();selected=null;render();}
+  });
+  document.getElementById("lang").addEventListener("change",function(e){lang=e.target.value;applyI18n();});
+
+  // Prefill room from ?room= for easy sharing.
+  var params=new URLSearchParams(window.location.search);
+  if(params.get("room")){setMode("online");document.getElementById("room").value=params.get("room");}
+
+  applyI18n();
+})();
+</script>
+</body>
+</html>
