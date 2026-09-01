@@ -1,0 +1,16 @@
+node_modules/
+.venv/
+__pycache__/
+*.pyc
+dist/
+.wrangler/
+.env
+server/data/*.db
+cloudflared/
+win_rates.png
+.claude
+docs/
+!docs/README.en.md
+!docs/README.ja.md
+!docs/README.zh-CN.md
+!docs/README.zh-TW.md

@@ -1,0 +1,45 @@
+services:
+  server:
+    build:
+      context: .
+      dockerfile: server/Dockerfile
+    environment:
+      # Change APP_SECRET in production — it signs auth tokens.
+      APP_SECRET: ${APP_SECRET:-dev-insecure-secret-change-me}
+      MEMBERSHIP_DB: /data/app.db
+      CORS_ORIGINS: '["*"]'
+      # Optional: enable Google sign-in by setting the OAuth client id.
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      # Optional one-time bootstrap. Set both values; no default credentials exist.
+      INITIAL_ADMIN_EMAIL: ${INITIAL_ADMIN_EMAIL:-}
+      INITIAL_ADMIN_PASSWORD: ${INITIAL_ADMIN_PASSWORD:-}
+      INITIAL_ADMIN_NAME: ${INITIAL_ADMIN_NAME:-Administrator}
+    volumes:
+      - jungle-data:/data
+    expose:
+      - "8000"
+    ports:
+      - "8000:8000"
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+    depends_on:
+      - server
+    expose:
+      - "80"
+    ports:
+      - "8004:80"
+    restart: unless-stopped
+
+  cloudflared:
+    image: ghcr.io/wisdomsky/cloudflared-web:latest
+    restart: always
+    ports:
+      - 8003:14333
+    volumes:
+      - ./cloudflared:/config
+volumes:
+  jungle-data:

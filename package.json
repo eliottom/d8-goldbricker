@@ -1,0 +1,22 @@
+{
+  "name": "d8-goldbricker",
+  "version": "1.7.0",
+  "private": true,
+  "description": "Jungle Clash — multiplayer Jungle Chess (Dou Shou Qi) web app with a Python/numpy learning core, membership & admin dashboard, deployed via Docker Compose",
+  "workspaces": [
+    "packages/*",
+    "frontend"
+  ],
+  "scripts": {
+    "dev": "bash dev.sh",
+    "dev:frontend": "npm run dev --workspace @d8-goldbricker/frontend",
+    "build": "npm run build --workspace @d8-goldbricker/frontend",
+    "docker:up": "bash dev.sh up",
+    "docker:up:d": "bash dev.sh up -d",
+    "docker:down": "bash dev.sh down",
+    "docker:restart": "bash dev.sh restart",
+    "docker:logs": "bash dev.sh logs",
+    "docker:ps": "bash dev.sh ps",
+    "typecheck": "npm run typecheck --workspaces --if-present"
+  }
+}
